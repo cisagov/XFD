@@ -119,7 +119,7 @@ export const Logs: FC<LogsProps> = () => {
           value = localDate.toISOString().slice(0, 16);
         }
 
-        acc[field] = { value: value ?? "", operator: cur.operator };
+        acc[field] = { value: value ?? '', operator: cur.operator };
         return acc;
       },
       {} as { [key: string]: { value: any; operator: any } }
