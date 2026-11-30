@@ -1,6 +1,8 @@
 """Tests for bounded-memory Qualys report XML processing."""
 
 # Standard Python Libraries
+from copy import deepcopy
+import csv
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
@@ -11,6 +13,7 @@ from unittest.mock import Mock, patch
 from lxml import etree
 
 # First-Party Libraries
+from was_reports.qualys.qualys_client import QualysRequest
 from was_reports.reporting import (
     report_artifacts,
     report_metrics,
@@ -69,6 +72,59 @@ def _write_complete_report(path: Path) -> None:
     path.write_bytes(etree.tostring(root, xml_declaration=True, encoding="UTF-8"))
 
 
+def _write_flat_report(path: Path) -> None:
+    """Build a two-application report with overlapping IDs across finding types."""
+    _write_complete_report(path)
+    root = etree.fromstring(path.read_bytes())
+    results = root.find("RESULTS")
+    application = results.find("WEB_APPLICATION")
+    vulnerabilities = application.find("VULNERABILITY_LIST")
+    information = application.find("INFORMATION_GATHERED_LIST")
+    vulnerabilities.append(deepcopy(vulnerabilities[0]))
+    for finding, status in zip(vulnerabilities, ("New", "Fixed", "Active")):
+        finding.find("STATUS").text = status
+    information.append(deepcopy(information[1]))
+    for finding_list in (vulnerabilities, information):
+        for number, finding in enumerate(finding_list, start=1):
+            finding.find("ID").text = str(number)
+        results.append(finding_list)
+    results.remove(application)
+    path.write_bytes(etree.tostring(root))
+
+
+def _flat_finding_response(request: QualysRequest) -> str:
+    """Return fixture owners for the requested type; matching numeric IDs can differ."""
+    first = ("Example Application", "https://example.gov")
+    second = ("No OS Application", "https://no-os.example.gov")
+    records = {
+        "VULNERABILITY": (("1001", first), ("1001", first), ("1001", second)),
+        "INFORMATION_GATHERED": (
+            ("1002", second),
+            ("150009", first),
+            ("150054", first),
+            ("150041", first),
+            ("150009", second),
+        ),
+    }
+    payload = etree.fromstring(request.payload.encode())
+    finding_type = payload.findtext("./filters/Criteria[@field='type']")
+    typed_records = records[finding_type]
+    response = etree.Element("ServiceResponse")
+    etree.SubElement(response, "responseCode").text = "SUCCESS"
+    etree.SubElement(response, "count").text = str(len(typed_records))
+    etree.SubElement(response, "hasMoreRecords").text = "false"
+    data = etree.SubElement(response, "data")
+    for number, (qid, (name, url)) in enumerate(typed_records, start=1):
+        finding = etree.SubElement(data, "Finding")
+        etree.SubElement(finding, "id").text = str(number)
+        etree.SubElement(finding, "qid").text = qid
+        etree.SubElement(finding, "type").text = finding_type
+        web_app = etree.SubElement(finding, "webApp")
+        etree.SubElement(web_app, "name").text = name
+        etree.SubElement(web_app, "url").text = url
+    return etree.tostring(response, encoding="unicode")
+
+
 class StreamingReportTests(unittest.TestCase):
     """Validate streaming results against the established in-memory pipeline."""
 
@@ -106,7 +162,9 @@ class StreamingReportTests(unittest.TestCase):
                 streaming_report,
                 "_iter_report",
                 wraps=streaming_report._iter_report,
-            ) as iter_report:
+            ) as iter_report, patch.object(
+                streaming_report, "resolve_finding_applications"
+            ) as resolve_applications:
                 actual = streaming_report.process_report_xml(
                     xml_path,
                     "CUSTOMER",
@@ -116,6 +174,7 @@ class StreamingReportTests(unittest.TestCase):
                 )
 
             self.assertEqual(iter_report.call_count, 2)
+            resolve_applications.assert_not_called()
             self.assertEqual(actual.transformation, expected_transformation)
             self.assertEqual(actual.finding_metrics, expected_findings)
             self.assertEqual(actual.summary_metrics, expected_summary)
@@ -171,6 +230,166 @@ class StreamingReportTests(unittest.TestCase):
             self.assertFalse(arguments["dtd_validation"])
             self.assertFalse(arguments["attribute_defaults"])
             self.assertTrue(arguments["huge_tree"])
+
+    @patch.object(streaming_report, "write_sensitive_data_attachment")
+    def test_flat_report_uses_verified_owners_and_normalizes_statuses(
+        self, unused_sensitive_writer
+    ) -> None:
+        """Use typed owners for CSVs and links, and count mixed-case statuses."""
+        with tempfile.TemporaryDirectory() as directory:
+            base_directory = Path(directory)
+            xml_path = base_directory / "flat.xml"
+            assets = base_directory / "assets"
+            _write_flat_report(xml_path)
+            client = Mock()
+            client.request.side_effect = _flat_finding_response
+            result = streaming_report.process_report_xml(
+                xml_path, "CUSTOMER", assets, client, CURRENT_TIME
+            )
+            self.assertEqual(client.request.call_count, 2)
+            self.assertEqual(result.finding_metrics.total_count, 3)
+            self.assertEqual(result.finding_metrics.new_count, 1)
+            self.assertEqual(result.finding_metrics.fixed_count, 1)
+            self.assertEqual(result.finding_metrics.active_count, 1)
+            with (assets / result.transformation.vulnerability_filename).open() as file:
+                vulnerability_rows = list(csv.reader(file))[1:]
+            self.assertEqual(
+                [(row[0], row[10]) for row in vulnerability_rows],
+                [("1", "Example Application"), ("3", "No OS Application")],
+            )
+            with (assets / result.transformation.information_filename).open() as file:
+                information_rows = list(csv.reader(file))[1:]
+            self.assertEqual(
+                [row[3] for row in information_rows],
+                [
+                    "No OS Application",
+                    "Example Application",
+                    "Example Application",
+                    "Example Application",
+                    "No OS Application",
+                ],
+            )
+            self.assertEqual(
+                (assets / result.artifacts.links_crawled).read_text().splitlines(),
+                [
+                    "",
+                    "Links for web application Example Application:",
+                    "https://example.gov/one",
+                    "",
+                    "Links for web application No OS Application:",
+                    "https://example.gov/one",
+                ],
+            )
+
+    def test_flat_report_requires_one_matching_appendix_entry(self) -> None:
+        """Reject both an unlisted app URL and duplicate name/URL pairs."""
+        with tempfile.TemporaryDirectory() as directory:
+            base_directory = Path(directory)
+            xml_path = base_directory / "flat.xml"
+            for mismatch in ("wrong URL", "duplicate pair"):
+                with self.subTest(mismatch=mismatch):
+                    _write_flat_report(xml_path)
+                    root = etree.fromstring(xml_path.read_bytes())
+                    appendix = root.find("APPENDIX")
+                    application = appendix.find("WEB_APPLICATION")
+                    if mismatch == "wrong URL":
+                        application.find("URL").text = "https://different.example.gov"
+                    else:
+                        appendix.append(deepcopy(application))
+                    xml_path.write_bytes(etree.tostring(root))
+                    client = Mock()
+                    client.request.side_effect = _flat_finding_response
+                    with self.assertRaises(LookupError):
+                        streaming_report.process_report_xml(
+                            xml_path,
+                            "CUSTOMER",
+                            base_directory / "assets",
+                            client,
+                            CURRENT_TIME,
+                        )
+
+    def test_flat_report_rejects_conflicting_identity_fields(self) -> None:
+        """Reject findings or appendix apps with competing identity values."""
+        vulnerability = "./RESULTS/VULNERABILITY_LIST/VULNERABILITY"
+        information = "./RESULTS/INFORMATION_GATHERED_LIST/INFORMATION_GATHERED"
+        application = "./APPENDIX/WEB_APPLICATION"
+        conflicts = (
+            (vulnerability, "ID", "98"),
+            (information, "QID", "9999"),
+            (application, "NAME", "Different Application"),
+            (application, "URL", "https://different.example.gov"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            base_directory = Path(directory)
+            xml_path = base_directory / "flat.xml"
+            for element_path, field, value in conflicts:
+                with self.subTest(element=element_path, field=field):
+                    _write_flat_report(xml_path)
+                    root = etree.fromstring(xml_path.read_bytes())
+                    etree.SubElement(root.find(element_path), field).text = value
+                    xml_path.write_bytes(etree.tostring(root))
+                    client = Mock()
+                    client.request.side_effect = _flat_finding_response
+                    with self.assertRaises(LookupError):
+                        streaming_report.process_report_xml(
+                            xml_path,
+                            "CUSTOMER",
+                            base_directory / "assets",
+                            client,
+                            CURRENT_TIME,
+                        )
+
+    def test_mixed_layouts_are_rejected_before_lookup(self) -> None:
+        """Reject mixed nested and flat finding lists in either document order."""
+        with tempfile.TemporaryDirectory() as directory:
+            base_directory = Path(directory)
+            xml_path = base_directory / "mixed.xml"
+            for nested_list in ("INFORMATION_GATHERED_LIST", "VULNERABILITY_LIST"):
+                for group_first in (True, False):
+                    with self.subTest(nested_list=nested_list, group_first=group_first):
+                        _write_flat_report(xml_path)
+                        root = etree.fromstring(xml_path.read_bytes())
+                        results = root.find("RESULTS")
+                        application = etree.Element("WEB_APPLICATION")
+                        etree.SubElement(
+                            application, "NAME"
+                        ).text = "Example Application"
+                        application.append(results.find(nested_list))
+                        results.insert(0 if group_first else len(results), application)
+                        xml_path.write_bytes(etree.tostring(root))
+                        client = Mock()
+                        with self.assertRaises(LookupError):
+                            streaming_report.process_report_xml(
+                                xml_path,
+                                "CUSTOMER",
+                                base_directory / "assets",
+                                client,
+                                CURRENT_TIME,
+                            )
+                        client.request.assert_not_called()
+
+    def test_invalid_flat_finding_ids_are_rejected_before_lookup(self) -> None:
+        """Reject duplicate IDs within one type and malformed numeric IDs."""
+        with tempfile.TemporaryDirectory() as directory:
+            base_directory = Path(directory)
+            xml_path = base_directory / "flat.xml"
+            for invalid_id in ("1", "2,3"):
+                with self.subTest(invalid_id=invalid_id):
+                    _write_flat_report(xml_path)
+                    root = etree.fromstring(xml_path.read_bytes())
+                    vulnerabilities = root.find("./RESULTS/VULNERABILITY_LIST")
+                    vulnerabilities[1].find("ID").text = invalid_id
+                    xml_path.write_bytes(etree.tostring(root))
+                    client = Mock()
+                    with self.assertRaises(LookupError):
+                        streaming_report.process_report_xml(
+                            xml_path,
+                            "CUSTOMER",
+                            base_directory / "assets",
+                            client,
+                            CURRENT_TIME,
+                        )
+                    client.request.assert_not_called()
 
     def test_process_report_rejects_unexpected_root(self) -> None:
         """Reject a valid XML document that is not a Qualys WAS report."""
