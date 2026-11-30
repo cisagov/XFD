@@ -102,6 +102,16 @@ class ReportMetricsTests(unittest.TestCase):
         self.assertEqual(metrics.vulnerabilities_monthly["June 2026"], 1)
         self.assertEqual(metrics.vulnerabilities_monthly["May 2026"], 0)
 
+    def test_monthly_counts_compare_offset_at_utc_cutoff(self) -> None:
+        """Include a detection at the July cutoff and exclude one minute later."""
+        cutoff = datetime(2026, 8, 1, tzinfo=timezone.utc)
+        counts = report_metrics.initialize_monthly_counts(cutoff)
+        for value in ("30 Jun 2026 06:00PM CST-0600", "01 Jul 2026 12:01AM UTC"):
+            report_metrics.increment_monthly_counts(counts, value, cutoff)
+
+        self.assertEqual(counts["July 2026"], 1)
+        self.assertEqual(counts["August 2026"], 2)
+
     def test_fixed_percentage_handles_empty_report(self) -> None:
         """Return zero when the report contains no findings."""
         self.assertEqual(report_metrics.fixed_percentage(0, 0), 0)

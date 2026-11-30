@@ -201,10 +201,23 @@ def parse_qid_definitions(report) -> Dict[str, QidDefinition]:
     return definitions
 
 
+def parse_finding_datetime(value: str) -> datetime:
+    """Return a Qualys detection time in UTC, raising ValueError for invalid dates.
+
+    Legacy timestamps use a zone name alone. When Qualys appends a signed
+    numeric offset to the name, use that offset to resolve the instant.
+    """
+    date_text, zone = value.rsplit(" ", 1)
+    label, offset = zone[:-5], zone[-5:]
+    if label.isascii() and label.isalpha() and offset.startswith(("+", "-")):
+        parsed = datetime.strptime(f"{date_text} {offset}", "%d %b %Y %I:%M%p %z")
+        return parsed.astimezone(timezone.utc)
+    return datetime.strptime(value, QUALYS_DATETIME_FORMAT).replace(tzinfo=timezone.utc)
+
+
 def finding_age_days(first_detected: str, current_time: datetime) -> int:
     """Return whole UTC days since a Qualys finding was first detected."""
-    detected_time = datetime.strptime(first_detected, QUALYS_DATETIME_FORMAT)
-    detected_time = detected_time.replace(tzinfo=timezone.utc)
+    detected_time = parse_finding_datetime(first_detected)
     resolved_current_time = current_time
     if resolved_current_time.tzinfo is None:
         resolved_current_time = resolved_current_time.replace(tzinfo=timezone.utc)

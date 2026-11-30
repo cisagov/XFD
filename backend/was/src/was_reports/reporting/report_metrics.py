@@ -11,7 +11,7 @@ from dateutil.relativedelta import relativedelta
 
 # First-Party Libraries
 from was_reports.reporting.report_transformer import (
-    QUALYS_DATETIME_FORMAT,
+    parse_finding_datetime,
     parse_report,
 )
 
@@ -133,8 +133,7 @@ def increment_monthly_counts(
     current_time: datetime,
 ) -> None:
     """Apply the legacy cumulative month comparison to one finding date."""
-    parsed_datetime = datetime.strptime(finding_datetime, QUALYS_DATETIME_FORMAT)
-    parsed_datetime = parsed_datetime.replace(tzinfo=timezone.utc)
+    parsed_datetime = parse_finding_datetime(finding_datetime)
     resolved_current_time = current_time
     if resolved_current_time.tzinfo is None:
         resolved_current_time = resolved_current_time.replace(tzinfo=timezone.utc)
