@@ -6,6 +6,7 @@ import { toZonedTime } from 'date-fns-tz';
 import { format, parseISO } from 'date-fns';
 
 // MUI
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Dialog from '@mui/material/Dialog';
 import DialogContent from '@mui/material/DialogContent';
@@ -118,7 +119,7 @@ export const Logs: FC<LogsProps> = () => {
           value = localDate.toISOString().slice(0, 16);
         }
 
-        acc[field] = { value, operator: cur.operator };
+        acc[field] = { value: value ?? "", operator: cur.operator };
         return acc;
       },
       {} as { [key: string]: { value: any; operator: any } }
