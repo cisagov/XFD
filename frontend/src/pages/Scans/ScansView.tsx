@@ -10,7 +10,6 @@ import Add from '@mui/icons-material/Add';
 import { formatDistanceToNow, parseISO } from 'date-fns';
 
 // Styles & Utils
-import classes from './Scans.module.scss';
 import { textFilterOperators } from '@/utils/transformTableData';
 import { logger } from '@/utils/logger';
 
@@ -28,24 +27,27 @@ import type {
   GridRenderCellParams
 } from '@mui/x-data-grid';
 
-// Local Components & Context
+// Components & Context
+import ConfirmDialog from '@/components/Dialog/ConfirmDialog';
 import CustomDataGrid from '@/components/DataGrid/CustomDataGrid';
 import CustomToolbar from '@/components/DataGrid/CustomToolbar';
-import {
-  Scan,
-  Organization,
-  ScanSchema,
-  OrganizationTag,
-  OrganizationOption
-} from '@/types';
-import { useAuthContext } from '@/context';
-import { ScanForm, ScanFormValues } from '@/components/ScanForm';
-import { ENDPOINTS } from '@/constants/endpoints';
+import { ScanForm, ScanFormRef } from './ScanForm';
+
+// Constants
 import {
   DATA_GRID_PAGE_SIZE_OPTIONS,
   DEFAULT_DATA_GRID_PAGE_SIZE
 } from '@/constants/dataGrid';
-import ConfirmDialog from '@/components/Dialog/ConfirmDialog';
+import { ENDPOINTS } from '@/constants/endpoints';
+import { getDefaultScanValues } from '@/constants/scanData';
+
+// Context
+import { useAuthContext } from '@/context';
+
+// Types
+import { Scan, Organization, ScanSchema, OrganizationOption } from '@/types';
+
+// Utils
 import { cleanFilterModelItems, isFilterModelEmpty } from '@/utils/tableUtils';
 
 interface Errors extends Partial<Scan> {
@@ -72,7 +74,6 @@ const ScansView: React.FC = () => {
   const [organizationOptions, setOrganizationOptions] = useState<
     OrganizationOption[]
   >([]);
-  const [tags, setTags] = useState<OrganizationTag[]>([]);
   const [scanSchema, setScanSchema] = useState<ScanSchema>({});
   const [deleteScanDialogOpen, setDeleteScanDialogOpen] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
@@ -85,20 +86,11 @@ const ScansView: React.FC = () => {
     items: []
   });
   const [hasActiveFilters, setHasActiveFilters] = useState(false);
+  const [isScanFormValid, setIsScanFormValid] = useState(false);
 
-  const [values] = useState<ScanFormValues>({
-    name: 'censys',
-    arguments: '{}',
-    organizations: [],
-    frequency: 1,
-    frequencyUnit: 'minute',
-    is_granular: false,
-    is_user_modifiable: false,
-    is_single_scan: false,
-    tags: [],
-    concurrent_tasks: 1,
-    useDateRange: false
-  });
+  const scanFormRef = useRef<ScanFormRef>(null);
+
+  const [values] = useState<Scan>(() => getDefaultScanValues('censys'));
 
   const fetchScans = useCallback(async () => {
     setIsLoading(true);
@@ -108,15 +100,11 @@ const ScansView: React.FC = () => {
         organizations: Organization[];
         schema: ScanSchema;
       }>(ENDPOINTS.SCANS);
-      const tags = await apiGet<OrganizationTag[]>(
-        ENDPOINTS.ORGANIZATIONS_TAGS
-      );
       setScans(scans);
       setScanSchema(schema);
       setOrganizationOptions(
         organizations.map((e) => ({ label: e.name, value: e.id }))
       );
-      setTags(tags);
     } catch (e) {
       logger.error('ScansView.fetchScans failed:', { error: e });
     } finally {
@@ -139,26 +127,23 @@ const ScansView: React.FC = () => {
     }
   };
 
-  const setFrequency = async (body: ScanFormValues) => {
+  const setFrequency = async (body: Scan) => {
     if (body.is_single_scan) body.frequency = 1;
     if (body.frequencyUnit === 'minute') body.frequency *= 60;
     else if (body.frequencyUnit === 'hour') body.frequency *= 60 * 60;
     else body.frequency *= 60 * 60 * 24;
   };
 
-  const onSubmit = async (body: ScanFormValues) => {
+  const onSubmit = async (body: Scan) => {
     try {
-      // For now, parse the arguments as JSON. We'll want to add a GUI for this in the future
-      body.arguments = JSON.parse(body.arguments);
       setFrequency(body);
 
       const scan = await apiPost<Scan>(ENDPOINTS.SCANS, {
         body: {
           ...body,
           organizations: body.organizations
-            ? body.organizations.map((e) => e.value)
-            : [],
-          tags: body.tags ? body.tags.map((e) => ({ id: e.value })) : []
+            ? body.organizations.map((e: any) => e.value)
+            : []
         }
       });
 
@@ -237,7 +222,7 @@ const ScansView: React.FC = () => {
     return {
       id: scan.id,
       name: scan.name,
-      tags: scan.tags.map((tag) => tag.name).join(', '),
+      tags: scan.tags ? scan.tags.map((tag) => tag.name).join(', ') : '',
       mode:
         scanSchema[scan.name] && scanSchema[scan.name].is_passive
           ? 'Passive'
@@ -483,18 +468,20 @@ const ScansView: React.FC = () => {
     <ConfirmDialog
       isOpen={newScanDialogOpen}
       onCancel={() => setNewScanDialogOpen(false)}
+      onConfirm={() => scanFormRef.current?.submit()}
+      disabled={!isScanFormValid}
       title={'Add a Scan'}
       content={
         <ScanForm
+          ref={scanFormRef}
           organizationOption={organizationOptions}
-          tags={tags}
           propValues={values}
           onSubmit={onSubmit}
-          type="create"
+          onValidityChange={setIsScanFormValid}
           scanSchema={scanSchema}
         />
       }
-      screenWidth="xs"
+      screenWidth="sm"
     />
   );
   const addNewScan = (
@@ -559,11 +546,20 @@ const ScansView: React.FC = () => {
           </Alert>
         )}
       </Box>
-      <Button variant="contained" color="primary" onClick={invokeScheduler}>
+      <Button
+        variant="contained"
+        color="primary"
+        onClick={invokeScheduler}
+        sx={{ mb: 1 }}
+      >
         Manually run scheduler
       </Button>
-      {errors.scheduler && <p className={classes.error}>{errors.scheduler}</p>}
-      {errors.global && <p className={classes.error}>{errors.global}</p>}
+      {errors.scheduler && (
+        <Alert severity="error" sx={{ mb: 1 }}>
+          {errors.scheduler}
+        </Alert>
+      )}
+      {errors.global && <Alert severity="error">{errors.global}</Alert>}
       {addNewScanDialog}
       {confirmDeleteScanDialog}
       <Snackbar
