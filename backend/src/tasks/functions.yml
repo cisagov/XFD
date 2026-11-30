@@ -264,16 +264,6 @@ peScanController:
           orgs: ["all-orgs"]
           taskCount: 2
     - schedule:
-        name: pe-flare-ident-prune-semi-monthly
-        description: "Semi-monthly flare identifier pruning script"
-        # Runs the 5th and 20th of every month at 12:00 AM EST / 1:00 AM EDT
-        rate: cron(0 5 5,20 * ? *)
-        enabled: true
-        input:
-          scans: ["flare_ident_prune"]
-          orgs: ["all"]
-          taskCount: 1
-    - schedule:
         name: pe-shodan-semi-monthly
         description: "Semi-monthly shodan scan"
         # Runs the 1st and 16th of every month at 12:30 AM EST/EDT
