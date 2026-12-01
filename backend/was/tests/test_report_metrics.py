@@ -88,6 +88,22 @@ class ReportMetricsTests(unittest.TestCase):
             0,
         )
 
+    def test_display_values_and_unknown_categories_in_grouped_report(self) -> None:
+        """Count display labels independently and avoid relabeling older OWASP editions."""
+        report = FIXTURE_PATH.read_text().replace(">PATH<", ">Path Disclosure<")
+        report = report.replace(">A1<", ">A01:2025 Broken Access Control<")
+        report = report.replace(">INFO<", ">Unlisted group<")
+        report = report.replace(">A3<", ">A03<", 1)
+        report = report.replace(">A3<", ">A03:2021 Injection<")
+        metrics = report_metrics.calculate_finding_metrics(report, CURRENT_TIME)
+
+        self.assertEqual(metrics.group_counts["Path Disclosure"], 1)
+        self.assertEqual(metrics.group_counts["SQL Injection"], 1)
+        self.assertEqual(sum(metrics.group_counts.values()), 2)
+        self.assertEqual(metrics.owasp_counts["Broken Access Control"], 1)
+        self.assertEqual(metrics.owasp_counts["Software Supply Chain Failures"], 1)
+        self.assertEqual(sum(metrics.owasp_counts.values()), 2)
+
     def test_calculate_finding_metrics_preserves_cumulative_months(self) -> None:
         """Count findings cumulatively using legacy monthly comparisons."""
         metrics = report_metrics.calculate_finding_metrics(

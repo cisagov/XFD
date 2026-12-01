@@ -78,6 +78,9 @@ def _write_flat_report(path: Path) -> None:
     root = etree.fromstring(path.read_bytes())
     results = root.find("RESULTS")
     application = results.find("WEB_APPLICATION")
+    definition = root.find("./GLOSSARY/QID_LIST/QID")
+    definition.find("GROUP").text = "Information Disclosure"
+    definition.find("OWASP").text = "A02:2025 Security Misconfiguration"
     vulnerabilities = application.find("VULNERABILITY_LIST")
     information = application.find("INFORMATION_GATHERED_LIST")
     vulnerabilities.append(deepcopy(vulnerabilities[0]))
@@ -251,6 +254,12 @@ class StreamingReportTests(unittest.TestCase):
             self.assertEqual(result.finding_metrics.new_count, 1)
             self.assertEqual(result.finding_metrics.fixed_count, 1)
             self.assertEqual(result.finding_metrics.active_count, 1)
+            self.assertEqual(
+                result.finding_metrics.group_counts["Information Disclosure"], 2
+            )
+            self.assertEqual(
+                result.finding_metrics.owasp_counts["Security Misconfiguration"], 2
+            )
             with (assets / result.transformation.vulnerability_filename).open() as file:
                 vulnerability_rows = list(csv.reader(file))[1:]
             self.assertEqual(

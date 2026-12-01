@@ -156,6 +156,34 @@ def qid_classifications(report) -> Tuple[Dict[str, str], Dict[str, str]]:
     return groups, owasp_categories
 
 
+def count_classifications(
+    qid_counts: Counter, qid_groups: Dict[str, str], qid_owasp: Dict[str, str]
+) -> Tuple[Dict[str, int], Dict[str, int]]:
+    """Count nonfixed findings using legacy codes or Qualys display values.
+
+    Qualified OWASP codes must refer to 2025, the edition used by the chart.
+    Unknown and absent classifications leave their respective counts unchanged.
+    """
+    group_counts = {label: 0 for label in GROUP_LABELS.values()}
+    owasp_counts = {label: 0 for label in OWASP_LABELS.values()}
+    owasp_codes = {
+        "A" + code[1:].zfill(2): label for code, label in OWASP_LABELS.items()
+    }
+    owasp_codes.update(OWASP_LABELS)
+    for qid, count in qid_counts.items():
+        group = qid_groups.get(qid, "").strip()
+        group_label = GROUP_LABELS.get(group, group)
+        if group_label in group_counts:
+            group_counts[group_label] += count
+        code, separator, description = qid_owasp.get(qid, "").strip().partition(":")
+        if separator and description.strip().partition(" ")[0] != "2025":
+            continue
+        owasp_label = owasp_codes.get(code)
+        if owasp_label:
+            owasp_counts[owasp_label] += count
+    return group_counts, owasp_counts
+
+
 def calculate_finding_metrics(
     report_xml,
     current_time: datetime,
@@ -199,15 +227,7 @@ def calculate_finding_metrics(
         qid_counts[str(vulnerability.QID)] += 1
 
     qid_groups, qid_owasp = qid_classifications(report)
-    group_counts = {label: 0 for label in GROUP_LABELS.values()}
-    owasp_counts = {label: 0 for label in OWASP_LABELS.values()}
-    for qid, count in qid_counts.items():
-        group_label = GROUP_LABELS.get(qid_groups.get(qid, ""))
-        if group_label:
-            group_counts[group_label] += count
-        owasp_label = OWASP_LABELS.get(qid_owasp.get(qid, "None"))
-        if owasp_label:
-            owasp_counts[owasp_label] += count
+    group_counts, owasp_counts = count_classifications(qid_counts, qid_groups, qid_owasp)
 
     return FindingMetrics(
         group_counts=group_counts,

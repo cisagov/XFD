@@ -25,10 +25,9 @@ from was_reports.reporting.report_artifacts import (
     write_sensitive_data_attachment,
 )
 from was_reports.reporting.report_metrics import (
-    GROUP_LABELS,
-    OWASP_LABELS,
     FindingMetrics,
     SummaryMetrics,
+    count_classifications,
     increment_monthly_counts,
     initialize_monthly_counts,
     risk_color,
@@ -584,15 +583,7 @@ def process_report_xml(
                 elif name == "WEB_APPLICATION" and parent_name == "APPENDIX":
                     _clear_element(element)
 
-    group_counts = {label: 0 for label in GROUP_LABELS.values()}
-    owasp_counts = {label: 0 for label in OWASP_LABELS.values()}
-    for qid, count in qid_counts.items():
-        group_label = GROUP_LABELS.get(qid_groups.get(qid, ""))
-        if group_label:
-            group_counts[group_label] += count
-        owasp_label = OWASP_LABELS.get(qid_owasp.get(qid, "None"))
-        if owasp_label:
-            owasp_counts[owasp_label] += count
+    group_counts, owasp_counts = count_classifications(qid_counts, qid_groups, qid_owasp)
 
     sensitive_filename = write_sensitive_data_attachment(
         client, stakeholder_tag, asset_directory
