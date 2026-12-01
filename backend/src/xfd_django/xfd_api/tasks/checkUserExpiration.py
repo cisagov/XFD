@@ -138,10 +138,15 @@ def check_user_expiration():
             first_name=user.first_name, last_name=user.last_name
         )
         LOGGER.info("Attempting to send 30-day inactivity email to %s.", user.email)
-        send_email(user.email, subject, body)
-        LOGGER.info("30-day inactivity notice sent to %s.", user.email)
-        user.last_notified_30 = now()
-        user.save(update_fields=["last_notified_30"])
+        if send_email(user.email, subject, body):
+            LOGGER.info("30-day inactivity notice sent to %s.", user.email)
+            user.last_notified_30 = now()
+            user.save(update_fields=["last_notified_30"])
+        else:
+            LOGGER.error(
+                "Failed to send 30-day inactivity notice to %s; it will be retried.",
+                user.email,
+            )
 
     # Users to remove (45 days of inactivity)
     users_to_remove = (
@@ -200,7 +205,13 @@ def check_user_expiration():
             result="success",
         )
         LOGGER.info("Attempting to send account removal email to %s.", user_email)
-        send_email(user_email, subject, body)
+        if send_email(user_email, subject, body):
+            LOGGER.info("Account removal email sent to %s.", user_email)
+        else:
+            LOGGER.error(
+                "Failed to send account removal email to %s after account removal.",
+                user_email,
+            )
 
     LOGGER.info("User expiration check completed.")
 
