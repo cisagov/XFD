@@ -2,6 +2,7 @@
 # Standard Python Libraries
 from datetime import timedelta
 import json
+from unittest.mock import Mock
 
 # Third-Party Libraries
 from django.utils import timezone
@@ -559,6 +560,66 @@ def test_check_user_expiration_creates_audit_log_on_deletion_failure(monkeypatch
     payload = json.loads(failure_log.payload)
     assert payload["user"]["email"] == "audit_fail@example.com"
     assert "Database connection timed out during deletion." in payload["error"]
+
+
+@pytest.mark.django_db(transaction=False, databases=["default", "mini_data_lake"])
+def test_check_user_expiration_does_not_email_when_deletion_fails(monkeypatch):
+    """Do not send a removal email when the account cannot be deleted."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    send_email = Mock()
+    monkeypatch.setattr(checkUserExpiration, "send_email", send_email)
+
+    expired_user = User.objects.create(
+        first_name="Audit",
+        last_name="No Email",
+        email="audit_no_email@example.com",
+        date_approved=frozen_now - timedelta(days=50),
+        last_logged_in=frozen_now - timedelta(days=50),
+    )
+
+    def mock_delete_fail(*args, **kwargs):
+        raise RuntimeError("Database connection timed out during deletion.")
+
+    monkeypatch.setattr(User, "delete", mock_delete_fail)
+
+    checkUserExpiration.check_user_expiration()
+
+    assert User.objects.filter(id=expired_user.id).exists()
+    send_email.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=False, databases=["default", "mini_data_lake"])
+def test_check_user_expiration_deletes_before_sending_removal_email(monkeypatch):
+    """Send the removal email only after the account is deleted."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    events = []
+
+    def fake_send_email(*args, **kwargs):
+        events.append("email")
+
+    monkeypatch.setattr(checkUserExpiration, "send_email", fake_send_email)
+    original_delete = User.delete
+
+    def tracking_delete(user, *args, **kwargs):
+        events.append("delete")
+        return original_delete(user, *args, **kwargs)
+
+    monkeypatch.setattr(User, "delete", tracking_delete)
+
+    expired_user = User.objects.create(
+        first_name="Audit",
+        last_name="Order",
+        email="audit_order@example.com",
+        date_approved=frozen_now - timedelta(days=50),
+        last_logged_in=frozen_now - timedelta(days=50),
+    )
+
+    checkUserExpiration.check_user_expiration()
+
+    assert not User.objects.filter(id=expired_user.id).exists()
+    assert events == ["delete", "email"]
 
 
 @pytest.mark.django_db(transaction=False, databases=["default", "mini_data_lake"])
