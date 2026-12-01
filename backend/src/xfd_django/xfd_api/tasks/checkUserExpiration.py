@@ -173,25 +173,12 @@ def check_user_expiration():
         """.format(
             first_name=user.first_name, last_name=user.last_name
         )
-        # Notify user of account removal
-        LOGGER.info("Attempting to send account removal email to %s.", user.email)
-        send_email(user.email, subject, body)
-
         # Remove the user from the database
         try:
             LOGGER.info("Attempting to remove user %s from the database.", user.email)
             user_payload, organization_payload = _build_user_log_context(user)
             user_email = user.email
             user.delete()
-            LOGGER.info(
-                "Removed user %s from the database due to 45 days of inactivity.",
-                user_email,
-            )
-            log_removal(
-                user_payload,
-                organization=organization_payload,
-                result="success",
-            )
         except Exception as e:
             LOGGER.error("Error removing user %s: %s", user.email, e)
             user_payload, organization_payload = _build_user_log_context(user)
@@ -201,6 +188,19 @@ def check_user_expiration():
                 result="fail",
                 error=e,
             )
+            continue
+
+        LOGGER.info(
+            "Removed user %s from the database due to 45 days of inactivity.",
+            user_email,
+        )
+        log_removal(
+            user_payload,
+            organization=organization_payload,
+            result="success",
+        )
+        LOGGER.info("Attempting to send account removal email to %s.", user_email)
+        send_email(user_email, subject, body)
 
     LOGGER.info("User expiration check completed.")
 
