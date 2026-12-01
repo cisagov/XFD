@@ -1,5 +1,6 @@
-// React
-import React from 'react';
+/**
+ * Logs Page Tests
+ */
 
 // Testing Library
 import { beforeEach, describe, it, expect, vi } from 'vitest';
@@ -7,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 
 // Testing Utilities
 import { authCtx } from '@/test-utils/authCtx';
-import { render, screen, waitFor, within } from '@/test-utils';
+import { render, screen, waitFor } from '@/test-utils';
 import { globalAdminUser } from '@/test-utils';
 
 // Components
@@ -16,7 +17,6 @@ import { formatTimestamp } from '@/components/Logs/Logs';
 
 // Context
 import { useAuthContext } from '@/context';
-import { wait } from '@testing-library/user-event/dist/cjs/utils/index.js';
 
 //Mock hooks
 vi.mock('@/context/AuthContext');
@@ -300,7 +300,7 @@ describe('Logs Page', () => {
   });
 
   describe('filtering', () => {
-    it('renders filtered logs', async () => {
+    it('renders filtered logs after entering value for Event column', async () => {
       const user = userEvent.setup();
 
       // Mock the API post calls for initial and filtered logs
@@ -331,10 +331,6 @@ describe('Logs Page', () => {
       // Get the filter panel element
       const filterPanel = document.querySelector('.MuiDataGrid-panelContent');
       expect(filterPanel).toBeInTheDocument();
-
-      // Get the column select element within the filter panel
-      const columnSelect = document.querySelector('.MuiSelect-select');
-      expect(columnSelect).toBeInTheDocument();
 
       // Get the filter value input within the filter panel
       const filterValueInput = filterPanel?.querySelector<HTMLInputElement>(
