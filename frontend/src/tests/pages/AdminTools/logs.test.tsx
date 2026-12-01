@@ -303,6 +303,7 @@ describe('Logs Page', () => {
     it('renders filtered logs', async () => {
       const user = userEvent.setup();
 
+      // Mock the API post calls for initial and filtered logs
       const apiPost = vi
         .fn()
         .mockResolvedValueOnce(sampleLogs)
@@ -324,32 +325,41 @@ describe('Logs Page', () => {
       const actingUserNameRow3 = await screen.findByText(/Bob Smith/i);
       expect(actingUserNameRow3).toBeInTheDocument();
 
+      // Open the filter panel by clicking the Filters button
       await user.click(await screen.findByText(/Filters/i));
 
+      // Get the filter panel element
       const filterPanel = document.querySelector('.MuiDataGrid-panelContent');
-      // const filterPanel = await screen.findByRole('grid');
       expect(filterPanel).toBeInTheDocument();
 
+      // Get the column select element within the filter panel
       const columnSelect = document.querySelector('.MuiSelect-select');
       expect(columnSelect).toBeInTheDocument();
 
-      const filterValueInput = document.querySelector('.MuiInputBase-input');
+      // Get the filter value input within the filter panel
+      const filterValueInput = filterPanel?.querySelector<HTMLInputElement>(
+        '.MuiDataGrid-filterFormValueInput input'
+      );
       expect(filterValueInput).toBeInTheDocument();
-      // expect(filterValueInput).toBeTruthy();
 
       if (!filterValueInput) {
         throw new Error('Filter value input not found');
       }
+
+      // Click on the filter value input and type the filter value
       await user.click(filterValueInput);
       await user.type(filterValueInput, 'Assigned');
       expect(filterValueInput).toHaveValue('Assigned');
-      // expect(apiPost).toHaveBeenCalledTimes(2);
 
+      // Wait for the API post call to be made for the filtered logs
+      await waitFor(() => {
+        expect(apiPost).toHaveBeenCalledTimes(2);
+      });
+
+      // Confirm that the filtered logs are rendered correctly
       expect(await screen.findByText(/John Doe/i)).toBeInTheDocument();
-      // expect(await screen.findByText(/Jane Doe/i)).not.toBeInTheDocument();
+      expect(await screen.findByText(/Jane Doe/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/Bob Smith/i)).not.toBeInTheDocument();
-
-      expect(apiPost).toHaveBeenCalledTimes(2);
     });
   });
 });
