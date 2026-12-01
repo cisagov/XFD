@@ -155,14 +155,10 @@ def check_user_expiration():
         .filter(inactivity_reference__lt=cutoff_45_days)
         .prefetch_related("roles__organization")
     )
-    LOGGER.info(
-        "Users selected for 45-day removal: %d", users_to_remove.count()
-    )
+    LOGGER.info("Users selected for 45-day removal: %d", users_to_remove.count())
 
     for user in users_to_remove:
-        LOGGER.info(
-            "Processing 45-day removal for user %s (%s).", user.id, user.email
-        )
+        LOGGER.info("Processing 45-day removal for user %s (%s).", user.id, user.email)
         subject = "Account Removal Notice"
         body = """
         Hello {first_name} {last_name},
