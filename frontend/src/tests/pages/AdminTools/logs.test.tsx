@@ -26,7 +26,7 @@ const sampleLogs = {
   result: [
     {
       id: 1,
-      event_type: 'ASSIGNED',
+      event_type: 'USER ASSIGNED',
       created_at: '2023-10-01T12:00:00Z',
       result: 'success',
       payload: {
