@@ -144,6 +144,12 @@ def parse_potential(value: str) -> bool:
     return value.strip().lower() in ("1", "true", "yes")
 
 
+def normalize_finding_status(value: str) -> str:
+    """Convert Qualys's report spelling of Re-Opened to the API status."""
+    status = value.strip().upper()
+    return "REOPENED" if status == "RE-OPENED" else status
+
+
 def parse_vulnerability_finding(element) -> VulnerabilityFinding:
     """Parse one Qualys vulnerability element."""
     request_elements = element.xpath("./PAYLOADS/PAYLOAD/REQUEST")
@@ -159,7 +165,7 @@ def parse_vulnerability_finding(element) -> VulnerabilityFinding:
         first_detected=str(element.FIRST_TIME_DETECTED),
         last_detected=str(element.LAST_TIME_DETECTED),
         potential=parse_potential(str(element.POTENTIAL)),
-        status=str(element.STATUS).strip().upper(),
+        status=normalize_finding_status(str(element.STATUS)),
         payload_request=payload_request,
         payload_response=payload_response,
     )

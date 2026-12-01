@@ -12,6 +12,7 @@ from dateutil.relativedelta import relativedelta
 # First-Party Libraries
 from was_reports.reporting.report_transformer import (
     OPEN_VULNERABILITY_STATUSES,
+    normalize_finding_status,
     parse_finding_datetime,
     parse_report,
 )
@@ -131,7 +132,10 @@ def grouped_severity_rows(report_xml) -> list[tuple[str, list[int]]]:
     for application in report.xpath("./RESULTS/WEB_APPLICATION"):
         counts = [0, 0, 0, 0, 0]
         for finding in application.xpath("./VULNERABILITY_LIST/VULNERABILITY"):
-            if str(finding.STATUS).strip().upper() in OPEN_VULNERABILITY_STATUSES:
+            if (
+                normalize_finding_status(str(finding.STATUS))
+                in OPEN_VULNERABILITY_STATUSES
+            ):
                 increment_severity_count(
                     counts, str(definitions[str(finding.QID)].SEVERITY)
                 )
@@ -252,7 +256,7 @@ def calculate_finding_metrics(
     for vulnerability in report.xpath(
         "./RESULTS/WEB_APPLICATION/VULNERABILITY_LIST/VULNERABILITY"
     ):
-        status = str(vulnerability.STATUS)
+        status = normalize_finding_status(str(vulnerability.STATUS))
         if status == "FIXED":
             fixed_count += 1
             increment_monthly_counts(

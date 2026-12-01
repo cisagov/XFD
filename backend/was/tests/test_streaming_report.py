@@ -140,6 +140,11 @@ class StreamingReportTests(unittest.TestCase):
             actual_directory = base_directory / "actual"
             expected_directory.mkdir()
             _write_complete_report(xml_path)
+            root = etree.fromstring(xml_path.read_bytes())
+            root.find(
+                "./RESULTS/WEB_APPLICATION/VULNERABILITY_LIST/VULNERABILITY/STATUS"
+            ).text = " Re-Opened "
+            xml_path.write_bytes(etree.tostring(root))
             report_bytes = xml_path.read_bytes()
             client = Mock()
 
@@ -166,7 +171,7 @@ class StreamingReportTests(unittest.TestCase):
                 "_iter_report",
                 wraps=streaming_report._iter_report,
             ) as iter_report, patch.object(
-                streaming_report, "resolve_finding_applications"
+                streaming_report, "resolve_finding_details"
             ) as resolve_applications:
                 actual = streaming_report.process_report_xml(
                     xml_path,
@@ -180,6 +185,8 @@ class StreamingReportTests(unittest.TestCase):
             resolve_applications.assert_not_called()
             self.assertEqual(actual.transformation, expected_transformation)
             self.assertEqual(actual.finding_metrics, expected_findings)
+            self.assertEqual(actual.finding_metrics.reopened_count, 1)
+            self.assertEqual(actual.transformation.severities, ["4"])
             self.assertEqual(actual.summary_metrics, expected_summary)
             self.assertEqual(actual.severity_totals, expected_totals)
             self.assertEqual(actual.artifacts, expected_artifacts)
@@ -380,7 +387,7 @@ class StreamingReportTests(unittest.TestCase):
             ).text = "Example Application"
             findings = root.findall("./RESULTS/VULNERABILITY_LIST/VULNERABILITY")
             findings[0].find("STATUS").text = "Ignored"
-            findings[2].find("STATUS").text = "Reopened"
+            findings[2].find("STATUS").text = "Re-Opened"
             xml_path.write_bytes(etree.tostring(root))
             client = Mock()
             client.request.side_effect = lambda request: _flat_finding_response(
@@ -403,12 +410,69 @@ class StreamingReportTests(unittest.TestCase):
             self.assertEqual(result.transformation.severities, ["4"])
             self.assertEqual(len(result.transformation.ages), 1)
             self.assertEqual(result.finding_metrics.fixed_count, 1)
+            self.assertEqual(result.finding_metrics.reopened_count, 1)
             with (assets / result.artifacts.emails_found).open(newline="") as file:
                 heading = ["Emails found for web application Example Application:"]
                 self.assertEqual(
                     list(csv.reader(file)),
                     [[], heading, ["user@example.gov"], [], heading],
                 )
+
+    def test_flat_report_reconciles_reopened_only_for_same_detection(self) -> None:
+        """Reconcile unknown XML only with exact, nonignored Reopened evidence."""
+        cases = (
+            ("Unknown", "false", "2026-08-26T13:00:42Z", 1),
+            ("Unknown", "false", "2026-08-26T13:01:00Z", 0),
+            ("Unknown", "true", "2026-08-26T13:00:42Z", 0),
+            ("Unknown", "false", None, 0),
+            ("Protected", "false", "2026-08-26T13:00:42Z", 0),
+        )
+        for xml_status, ignored, detection, expected_reopened in cases:
+            with self.subTest(status=xml_status, ignored=ignored, detection=detection):
+                with tempfile.TemporaryDirectory() as directory:
+                    xml_path = Path(directory) / "flat.xml"
+                    _write_flat_report(xml_path)
+                    root = etree.fromstring(xml_path.read_bytes())
+                    finding = root.find("./RESULTS/VULNERABILITY_LIST/VULNERABILITY")
+                    finding.find("STATUS").text = xml_status
+                    xml_path.write_bytes(etree.tostring(root))
+
+                    def respond(request: QualysRequest) -> str:
+                        """Supply status metadata for the first typed vulnerability."""
+                        response = etree.fromstring(_flat_finding_response(request))
+                        record = response.find("./data/Finding[type='VULNERABILITY']")
+                        if record is not None:
+                            etree.SubElement(record, "status").text = "REOPENED"
+                            etree.SubElement(record, "isIgnored").text = ignored
+                            if detection is not None:
+                                etree.SubElement(
+                                    record, "lastDetectedDate"
+                                ).text = detection
+                        return etree.tostring(response, encoding="unicode")
+
+                    client = Mock()
+                    client.request.side_effect = respond
+                    result = streaming_report.process_report_xml(
+                        xml_path,
+                        "CUSTOMER",
+                        Path(directory) / "assets",
+                        client,
+                        CURRENT_TIME,
+                    )
+                    self.assertEqual(client.request.call_count, 2)
+                    self.assertEqual(
+                        result.finding_metrics.reopened_count, expected_reopened
+                    )
+                    self.assertEqual(result.finding_metrics.active_count, 1)
+                    self.assertEqual(result.finding_metrics.fixed_count, 1)
+                    expected_open = 1 + expected_reopened
+                    self.assertEqual(
+                        result.severity_totals, ("0", "0", "0", str(expected_open), "0")
+                    )
+                    self.assertEqual(
+                        result.transformation.severities, ["4"] * expected_open
+                    )
+                    self.assertEqual(len(result.transformation.ages), expected_open)
 
     def test_flat_report_requires_one_matching_appendix_entry(self) -> None:
         """Reject both an unlisted app URL and duplicate name/URL pairs."""

@@ -5,7 +5,7 @@ import base64
 from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, BinaryIO, Dict, Iterator, Tuple
 
@@ -15,7 +15,7 @@ from lxml import etree  # nosec B410
 
 # First-Party Libraries
 from was_reports.qualys.qualys_client import QualysClient
-from was_reports.qualys.report_data import resolve_finding_applications
+from was_reports.qualys.report_data import QualysFindingDetails, resolve_finding_details
 from was_reports.reporting.exceptions import ReportXmlUnsafeContentError
 from was_reports.reporting.report_artifacts import (
     EMAILS_FOUND_QID,
@@ -49,11 +49,19 @@ from was_reports.reporting.report_transformer import (
     csv_row,
     finding_age_days,
     information_csv_row,
+    normalize_finding_status,
+    parse_finding_datetime,
     parse_potential,
     vulnerability_csv_row,
 )
 
 SeverityTotals = Tuple[str, str, str, str, str]
+RECOGNIZED_REPORT_STATUSES = OPEN_VULNERABILITY_STATUSES | {
+    "FIXED",
+    "IGNORED",
+    "PROTECTED",
+    "RETESTING",
+}
 
 
 @dataclass(frozen=True)
@@ -246,7 +254,7 @@ def _parse_vulnerability(element) -> VulnerabilityFinding:
         first_detected=_required_text(element, "FIRST_TIME_DETECTED"),
         last_detected=_required_text(element, "LAST_TIME_DETECTED"),
         potential=parse_potential(_required_text(element, "POTENTIAL")),
-        status=_required_text(element, "STATUS").strip().upper(),
+        status=normalize_finding_status(_required_text(element, "STATUS")),
         payload_request=request_text,
         payload_response=(
             "".join(response_contents.itertext())
@@ -263,6 +271,37 @@ def _parse_information(element) -> InformationFinding:
         qid=_required_text(element, "QID"),
         last_detected=_required_text(element, "LAST_TIME_DETECTED"),
     )
+
+
+def _reconcile_finding_status(
+    finding: VulnerabilityFinding, details: QualysFindingDetails | None
+) -> str:
+    """Use a verified Reopened status for an unknown flat-report status.
+
+    Preserve known snapshot statuses. Only accept a nonignored lookup for the
+    same detection minute, because the XML reports time to minute precision.
+    """
+    if (
+        finding.status in RECOGNIZED_REPORT_STATUSES
+        or details is None
+        or details.status != "REOPENED"
+        or details.is_ignored != "false"
+        or details.last_detected is None
+    ):
+        return finding.status
+
+    try:
+        lookup_time = datetime.fromisoformat(details.last_detected)
+        report_time = parse_finding_datetime(finding.last_detected)
+    except ValueError:
+        return finding.status
+    if (
+        lookup_time.tzinfo is not None
+        and lookup_time.astimezone(timezone.utc).replace(second=0, microsecond=0)
+        == report_time
+    ):
+        return "REOPENED"
+    return finding.status
 
 
 def _web_application_name(element) -> str:
@@ -417,6 +456,7 @@ def process_report_xml(
         raise LookupError("Qualys report does not contain the required summary.")
     if grouped_results and flat_results:
         raise LookupError("Flat Qualys report has an unsupported application layout.")
+    flat_details = {}
     flat_applications = {}
     if flat_findings:
         if not appendix_applications or any(
@@ -425,7 +465,10 @@ def process_report_xml(
             raise LookupError(
                 "Flat Qualys report has an unsupported application layout."
             )
-        flat_applications = resolve_finding_applications(client, flat_findings)
+        flat_details = resolve_finding_details(client, flat_findings)
+        flat_applications = {
+            identity: details.application for identity, details in flat_details.items()
+        }
         if any(
             appendix_applications[application] != 1
             for application in flat_applications.values()
@@ -507,7 +550,10 @@ def process_report_xml(
                             )
                 elif name == "VULNERABILITY" and parent_name == "VULNERABILITY_LIST":
                     finding = _parse_vulnerability(element)
-                    if finding.status == "FIXED":
+                    status = _reconcile_finding_status(
+                        finding, flat_details.get((name, finding.finding_id))
+                    )
+                    if status == "FIXED":
                         fixed_count += 1
                         increment_monthly_counts(
                             fixed_monthly, finding.last_detected, current_time
@@ -518,11 +564,11 @@ def process_report_xml(
                             element, finding.finding_id, flat_applications
                         )
                         nonfixed_count += 1
-                        if finding.status == "NEW":
+                        if status == "NEW":
                             new_count += 1
-                        if finding.status == "REOPENED":
+                        if status == "REOPENED":
                             reopened_count += 1
-                        if finding.status == "ACTIVE":
+                        if status == "ACTIVE":
                             active_count += 1
                         increment_monthly_counts(
                             vulnerabilities_monthly,
@@ -530,7 +576,7 @@ def process_report_xml(
                             current_time,
                         )
                         qid_counts[finding.qid] += 1
-                        if finding.status in OPEN_VULNERABILITY_STATUSES:
+                        if status in OPEN_VULNERABILITY_STATUSES:
                             counts = (
                                 flat_severity[application]
                                 if flat_results

@@ -45,6 +45,16 @@ class QualysReportReference:
 
 
 @dataclass(frozen=True)
+class QualysFindingDetails:
+    """Verified application identity and optional status metadata for a finding."""
+
+    application: tuple[str, str]
+    status: str | None
+    last_detected: str | None
+    is_ignored: str | None
+
+
+@dataclass(frozen=True)
 class QualysTagDetails:
     """Identifying fields returned by an exact Qualys tag lookup."""
 
@@ -84,10 +94,18 @@ def _ownership_field(element, name: str) -> str:
     return fields[0].text
 
 
+def _optional_finding_field(element, name: str) -> str | None:
+    """Read optional scalar metadata only when Qualys supplies it unambiguously."""
+    fields = element.findall(name)
+    if len(fields) != 1 or len(fields[0]):
+        return None
+    return (fields[0].text or "").strip() or None
+
+
 def _parse_finding_applications(
     response: str, finding_type: str, requested: dict[str, str]
-) -> dict[tuple[str, str], tuple[str, str]]:
-    """Verify one search response against every ID and QID in its typed batch."""
+) -> dict[tuple[str, str], QualysFindingDetails]:
+    """Verify every ID and QID in the batch before exposing finding metadata."""
     root = DefusedElementTree.fromstring(response.encode(), forbid_dtd=True)
     if (
         root.tag != "ServiceResponse"
@@ -120,9 +138,14 @@ def _parse_finding_applications(
         web_apps = record.findall("webApp")
         if len(web_apps) != 1:
             raise LookupError("Qualys did not return exactly one finding owner.")
-        applications[identity] = (
-            _ownership_field(web_apps[0], "name"),
-            _ownership_field(web_apps[0], "url"),
+        applications[identity] = QualysFindingDetails(
+            application=(
+                _ownership_field(web_apps[0], "name"),
+                _ownership_field(web_apps[0], "url"),
+            ),
+            status=_optional_finding_field(record, "status"),
+            last_detected=_optional_finding_field(record, "lastDetectedDate"),
+            is_ignored=_optional_finding_field(record, "isIgnored"),
         )
     if len(applications) != len(requested):
         raise LookupError("Qualys did not identify every flat report finding.")
@@ -132,7 +155,17 @@ def _parse_finding_applications(
 def resolve_finding_applications(
     client: QualysClient, findings: dict[tuple[str, str], str]
 ) -> dict[tuple[str, str], tuple[str, str]]:
-    """Resolve (type, ID) keys and expected QIDs to exact application names and URLs.
+    """Resolve typed finding identities to their verified application names and URLs."""
+    return {
+        identity: details.application
+        for identity, details in resolve_finding_details(client, findings).items()
+    }
+
+
+def resolve_finding_details(
+    client: QualysClient, findings: dict[tuple[str, str], str]
+) -> dict[tuple[str, str], QualysFindingDetails]:
+    """Resolve exact application ownership and status metadata by type, ID, and QID.
 
     Search each type separately because numeric IDs can belong to multiple types.
     A failed or incomplete batch raises an error before any mapping is returned.
