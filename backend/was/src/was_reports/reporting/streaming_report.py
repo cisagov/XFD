@@ -583,7 +583,9 @@ def process_report_xml(
                 elif name == "WEB_APPLICATION" and parent_name == "APPENDIX":
                     _clear_element(element)
 
-    group_counts, owasp_counts = count_classifications(qid_counts, qid_groups, qid_owasp)
+    group_counts, owasp_counts = count_classifications(
+        qid_counts, qid_groups, qid_owasp
+    )
 
     sensitive_filename = write_sensitive_data_attachment(
         client, stakeholder_tag, asset_directory

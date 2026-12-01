@@ -227,7 +227,9 @@ def calculate_finding_metrics(
         qid_counts[str(vulnerability.QID)] += 1
 
     qid_groups, qid_owasp = qid_classifications(report)
-    group_counts, owasp_counts = count_classifications(qid_counts, qid_groups, qid_owasp)
+    group_counts, owasp_counts = count_classifications(
+        qid_counts, qid_groups, qid_owasp
+    )
 
     return FindingMetrics(
         group_counts=group_counts,
