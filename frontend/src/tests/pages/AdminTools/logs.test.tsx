@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 
 // Testing Utilities
 import { authCtx } from '@/test-utils/authCtx';
-import { render, screen } from '@/test-utils';
+import { render, screen, waitFor, within } from '@/test-utils';
 import { globalAdminUser } from '@/test-utils';
 
 // Components
@@ -16,36 +16,92 @@ import { formatTimestamp } from '@/components/Logs/Logs';
 
 // Context
 import { useAuthContext } from '@/context';
+import { wait } from '@testing-library/user-event/dist/cjs/utils/index.js';
 
 //Mock hooks
 vi.mock('@/context/AuthContext');
 
 const sampleLogs = {
-  count: 1,
+  count: 3,
   result: [
     {
       id: 1,
-      event_type: 'USER ASSIGNED',
+      event_type: 'ASSIGNED',
       created_at: '2023-10-01T12:00:00Z',
       result: 'success',
       payload: {
         user_performed_assignment: {
-          full_name: 'Test Admin',
+          full_name: 'Test Admin 1',
           email: 'admin@example.com'
         },
         user: {
-          full_name: 'Test User',
-          email: 'testuser@example.com',
+          full_name: 'John Doe',
+          email: 'JohnDoe@example.com',
           user_type: 'standard'
         },
         organization: {
-          name: 'Test Org'
+          name: 'Test Org 1'
         },
         state: 'Florida',
         timestamp: '2023-10-01T12:00:00Z'
       }
+    },
+    {
+      id: 2,
+      event_type: 'USER UPDATED',
+      created_at: '2023-10-02T12:00:00Z',
+      result: 'success',
+      payload: {
+        user_performed_assignment: {
+          full_name: 'Test Admin 2',
+          email: 'admin@example.com'
+        },
+        user: {
+          full_name: 'Jane Doe',
+          email: 'JaneDoe@example.com',
+          user_type: 'regionalAdmin'
+        },
+        organization: {
+          name: 'Test Org 2'
+        },
+        state: 'Florida',
+        timestamp: '2023-10-02T12:00:00Z'
+      }
+    },
+    {
+      id: 3,
+      event_type: 'USER DELETED',
+      created_at: '2023-10-03T12:00:00Z',
+      result: 'success',
+      payload: {
+        user_performed_assignment: {
+          full_name: 'Test Admin 3',
+          email: 'admin@example.com'
+        },
+        user: {
+          full_name: 'Bob Smith',
+          email: 'BobSmith@example.com',
+          user_type: 'globalAdmin'
+        },
+        organization: {
+          name: 'Test Org 3'
+        },
+        state: 'Florida',
+        timestamp: '2023-10-03T12:00:00Z'
+      }
     }
   ]
+};
+
+const filteredLogs = {
+  count: 1,
+  result: [sampleLogs.result[0]]
+};
+
+const filteredAuthCtx = {
+  ...authCtx,
+  user: globalAdminUser,
+  apiPost: vi.fn().mockResolvedValue(filteredLogs)
 };
 
 describe('Logs Page', () => {
@@ -129,29 +185,40 @@ describe('Logs Page', () => {
   describe('renders Logs data', async () => {
     it('renders Event data', async () => {
       render(<Logs />);
+      const eventRow1 = await screen.findByText('USER ASSIGNED');
+      expect(eventRow1).toBeInTheDocument();
 
-      const eventRow = await screen.findByText('USER ASSIGNED');
-      expect(eventRow).toBeInTheDocument();
+      const eventRow2 = await screen.findByText('USER UPDATED');
+      expect(eventRow2).toBeInTheDocument();
+
+      const eventRow3 = await screen.findByText('USER DELETED');
+      expect(eventRow3).toBeInTheDocument();
     });
 
     it('renders Acting User Name data', async () => {
       render(<Logs />);
 
-      const actingUserNameRow = await screen.findByText(/Test Admin/i);
-      expect(actingUserNameRow).toBeInTheDocument();
+      const actingUserNameRow1 = await screen.findByText(/Test Admin 1/i);
+      expect(actingUserNameRow1).toBeInTheDocument();
+
+      const actingUserNameRow2 = await screen.findByText(/Test Admin 2/i);
+      expect(actingUserNameRow2).toBeInTheDocument();
+
+      const actingUserNameRow3 = await screen.findByText(/Test Admin 3/i);
+      expect(actingUserNameRow3).toBeInTheDocument();
     });
 
     it('renders Acted-on User Name data', async () => {
       render(<Logs />);
 
-      const actedOnUserNameRow = await screen.findByText(/Test User/i);
+      const actedOnUserNameRow = await screen.findByText(/John Doe/i);
       expect(actedOnUserNameRow).toBeInTheDocument();
     });
 
     it('renders Organization data', async () => {
       render(<Logs />);
 
-      const organizationRow = await screen.findByText('Test Org');
+      const organizationRow = await screen.findByText('Test Org 1');
       expect(organizationRow).toBeInTheDocument();
     });
 
@@ -173,15 +240,17 @@ describe('Logs Page', () => {
     it('renders Result data', async () => {
       render(<Logs />);
 
-      const resultRow = await screen.findByText('success');
-      expect(resultRow).toBeInTheDocument();
+      expect(await screen.findByTestId('result-0')).toBeInTheDocument();
+      expect(await screen.findByTestId('result-1')).toBeInTheDocument();
+      expect(await screen.findByTestId('result-2')).toBeInTheDocument();
     });
+
     it('renders Payload data', async () => {
       render(<Logs />);
-      const payloadRow = await screen.findByRole('button', {
-        name: /details for log/i
-      });
-      expect(payloadRow).toBeInTheDocument();
+
+      expect(await screen.findByTestId('payload-button-0')).toBeInTheDocument();
+      expect(await screen.findByTestId('payload-button-1')).toBeInTheDocument();
+      expect(await screen.findByTestId('payload-button-2')).toBeInTheDocument();
     });
   });
 
@@ -200,14 +269,22 @@ describe('Logs Page', () => {
     it('renders Modal on Payload button click and displays key payload details in <pre>', async () => {
       render(<Logs />);
 
-      const payloadButton = await screen.findByRole('button', {
-        name: /details for log/i
-      });
-      expect(payloadButton).toBeInTheDocument();
+      const row1 = await screen.findByText('USER ASSIGNED');
+      expect(row1).toBeInTheDocument();
+
+      const row2 = await screen.findByText('USER UPDATED');
+      expect(row2).toBeInTheDocument();
+
+      const row3 = await screen.findByText('USER DELETED');
+      expect(row3).toBeInTheDocument();
+
+      expect(await screen.findByTestId('payload-button-0')).toBeInTheDocument();
+      expect(await screen.findByTestId('payload-button-1')).toBeInTheDocument();
+      expect(await screen.findByTestId('payload-button-2')).toBeInTheDocument();
 
       // Click the Payload button
       const user = userEvent.setup();
-      await user.click(payloadButton);
+      await user.click(await screen.findByTestId('payload-button-0'));
 
       // Check that the Modal appears
       const modal = await screen.findByRole('dialog');
@@ -219,6 +296,60 @@ describe('Logs Page', () => {
       // Check that the payload details are displayed in <pre>
       const preElement = await screen.findByTestId('payload-pre');
       expect(preElement).toBeInTheDocument();
+    });
+  });
+
+  describe('filtering', () => {
+    it('renders filtered logs', async () => {
+      const user = userEvent.setup();
+
+      const apiPost = vi
+        .fn()
+        .mockResolvedValueOnce(sampleLogs)
+        .mockResolvedValueOnce(filteredLogs);
+
+      vi.mocked(useAuthContext).mockReturnValue({
+        ...authCtx,
+        user: globalAdminUser,
+        apiPost
+      } as any);
+
+      render(<Logs />);
+
+      // Confirm the initial logs are rendered
+      const actingUserNameRow1 = await screen.findByText(/John Doe/i);
+      expect(actingUserNameRow1).toBeInTheDocument();
+      const actingUserNameRow2 = await screen.findByText(/Jane Doe/i);
+      expect(actingUserNameRow2).toBeInTheDocument();
+      const actingUserNameRow3 = await screen.findByText(/Bob Smith/i);
+      expect(actingUserNameRow3).toBeInTheDocument();
+
+      await user.click(await screen.findByText(/Filters/i));
+
+      const filterPanel = document.querySelector('.MuiDataGrid-panelContent');
+      // const filterPanel = await screen.findByRole('grid');
+      expect(filterPanel).toBeInTheDocument();
+
+      const columnSelect = document.querySelector('.MuiSelect-select');
+      expect(columnSelect).toBeInTheDocument();
+
+      const filterValueInput = document.querySelector('.MuiInputBase-input');
+      expect(filterValueInput).toBeInTheDocument();
+      // expect(filterValueInput).toBeTruthy();
+
+      if (!filterValueInput) {
+        throw new Error('Filter value input not found');
+      }
+      await user.click(filterValueInput);
+      await user.type(filterValueInput, 'Assigned');
+      expect(filterValueInput).toHaveValue('Assigned');
+      // expect(apiPost).toHaveBeenCalledTimes(2);
+
+      expect(await screen.findByText(/John Doe/i)).toBeInTheDocument();
+      // expect(await screen.findByText(/Jane Doe/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Bob Smith/i)).not.toBeInTheDocument();
+
+      expect(apiPost).toHaveBeenCalledTimes(2);
     });
   });
 });

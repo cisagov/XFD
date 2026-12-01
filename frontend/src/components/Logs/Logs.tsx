@@ -454,6 +454,7 @@ export const Logs: FC<LogsProps> = () => {
             component={'span'}
             aria-label={`Result for Log ${cellValues.row.id}: ${cellValues.row.result}`}
             sx={{ display: 'flex', alignItems: 'center', gap: '4px' }}
+            data-testid={`result-${cellValues.row.id}`}
           >
             {isSuccess ? (
               <CheckCircleIcon sx={{ color: '#6c757d' }} />
@@ -481,6 +482,7 @@ export const Logs: FC<LogsProps> = () => {
             setOpenDialog(true);
             setDialogDetails(cellValues.row);
           }}
+          data-testid={`payload-button-${cellValues.row.id}`}
         >
           <OpenInNewIcon />
         </IconButton>
