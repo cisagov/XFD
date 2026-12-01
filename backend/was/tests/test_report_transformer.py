@@ -70,6 +70,27 @@ class ReportTransformerTests(unittest.TestCase):
         self.assertNotIn("vuln-fixed", vulnerability_text)
         self.assertIn('"Example, Application"', information_text)
 
+    def test_histogram_includes_only_open_findings(self) -> None:
+        """Keep other nonfixed records in Attachment 1 while plotting only open statuses."""
+        report = (
+            FIXTURE_PATH.read_text()
+            .replace(">ACTIVE<", "> Reopened <")
+            .replace(">FIXED<", ">IGNORED<")
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory)
+            result = report_transformer.transform_report_to_csv(
+                report,
+                "CUSTOMER",
+                assets,
+                datetime(2026, 8, 27, 13, 0, tzinfo=timezone.utc),
+            )
+            with (assets / result.vulnerability_filename).open(newline="") as source:
+                rows = list(csv.DictReader(source))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(result.severities, ["4"])
+        self.assertEqual(result.ages, [26])
+
     def test_transform_report_preserves_payload_formatting(self) -> None:
         """Preserve request quoting and decoded byte-string response output."""
         with tempfile.TemporaryDirectory() as directory:

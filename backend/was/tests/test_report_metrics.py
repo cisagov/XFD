@@ -47,11 +47,32 @@ class ReportMetricsTests(unittest.TestCase):
         self.assertEqual(metrics.risk_color, "CB0000")
         self.assertEqual(metrics.sensitive_color, "c41230")
 
-    def test_calculate_severity_totals_sums_summary_rows(self) -> None:
-        """Sum each severity level across all web application summaries."""
+    def test_severity_totals_count_open_findings_instead_of_summary_rows(self) -> None:
+        """Exclude fixed findings and ignore conflicting Qualys summary rows."""
         totals = report_metrics.calculate_severity_totals(FIXTURE_PATH.read_bytes())
 
-        self.assertEqual(totals, ("6", "6", "6", "6", "6"))
+        self.assertEqual(totals, ("0", "2", "0", "0", "1"))
+
+    def test_open_finding_severity_must_be_between_one_and_five(self) -> None:
+        """Reject invalid levels before they can disappear from the histogram."""
+        report = FIXTURE_PATH.read_text()
+        for value in ("0", "6", "High"):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                ValueError, "invalid severity"
+            ):
+                report_metrics.calculate_severity_totals(
+                    report.replace(
+                        "<SEVERITY>5</SEVERITY>", f"<SEVERITY>{value}</SEVERITY>"
+                    )
+                )
+
+    def test_flat_severity_rows_require_verified_ownership(self) -> None:
+        """Prevent callers without a Qualys client from emitting misleading zero rows."""
+        report = "<RESULTS><VULNERABILITY_LIST><VULNERABILITY/></VULNERABILITY_LIST></RESULTS>"
+        with self.assertRaisesRegex(ValueError, "verified application ownership"):
+            report_metrics.calculate_severity_totals(
+                f"<WAS_WEBAPP_REPORT>{report}</WAS_WEBAPP_REPORT>"
+            )
 
     def test_calculate_finding_metrics_preserves_status_counts(self) -> None:
         """Count fixed, total, new, reopened, and active findings."""

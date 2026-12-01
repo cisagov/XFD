@@ -23,6 +23,7 @@ INFORMATION_HEADER = (
     "INFO_ID,NAME,QID,URL,LAST DETECTION,SEVERITY,DESCRIPTION,IMPACT,SOLUTION"
 )
 QUALYS_DATETIME_FORMAT = "%d %b %Y %I:%M%p %Z"
+OPEN_VULNERABILITY_STATUSES = frozenset({"ACTIVE", "NEW", "REOPENED"})
 MAX_REPORT_XML_BYTES = 256 * 1024 * 1024
 
 
@@ -158,7 +159,7 @@ def parse_vulnerability_finding(element) -> VulnerabilityFinding:
         first_detected=str(element.FIRST_TIME_DETECTED),
         last_detected=str(element.LAST_TIME_DETECTED),
         potential=parse_potential(str(element.POTENTIAL)),
-        status=str(element.STATUS),
+        status=str(element.STATUS).strip().upper(),
         payload_request=payload_request,
         payload_response=payload_response,
     )
@@ -341,13 +342,14 @@ def transform_report_to_csv(
             if vulnerability_finding.status == "FIXED":
                 continue
             qid_definition = qid_definitions[vulnerability_finding.qid]
-            severities.append(qid_definition.severity)
-            ages.append(
-                finding_age_days(
-                    vulnerability_finding.first_detected,
-                    resolved_current_time,
+            if vulnerability_finding.status in OPEN_VULNERABILITY_STATUSES:
+                severities.append(qid_definition.severity)
+                ages.append(
+                    finding_age_days(
+                        vulnerability_finding.first_detected,
+                        resolved_current_time,
+                    )
                 )
-            )
             vulnerability_lines.append(
                 vulnerability_csv_row(
                     finding=vulnerability_finding,

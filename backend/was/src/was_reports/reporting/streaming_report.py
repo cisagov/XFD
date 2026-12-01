@@ -23,18 +23,23 @@ from was_reports.reporting.report_artifacts import (
     REJECTED_LINKS_QID,
     ReportArtifactResult,
     write_sensitive_data_attachment,
+    write_severity_rows,
 )
 from was_reports.reporting.report_metrics import (
     FindingMetrics,
     SummaryMetrics,
     count_classifications,
     increment_monthly_counts,
+    increment_severity_count,
     initialize_monthly_counts,
+    missing_application_names,
     risk_color,
+    severity_totals_from_rows,
     status_color,
 )
 from was_reports.reporting.report_transformer import (
     INFORMATION_HEADER,
+    OPEN_VULNERABILITY_STATUSES,
     VULNERABILITY_HEADER,
     InformationFinding,
     QidDefinition,
@@ -185,14 +190,6 @@ def _summary_metrics(element) -> SummaryMetrics:
         risk_color=risk_color(security_risk),
         sensitive_color=status_color(sensitive_count),
     )
-
-
-def _severity_row(element) -> Tuple[str, list[int]]:
-    """Return one application name and its five summary severity counts."""
-    counts = [
-        int(_required_text(element, "LEVEL{}".format(level))) for level in range(1, 6)
-    ]
-    return _required_text(element, "WEB_APPLICATION"), counts
 
 
 def _write_overview_row(element, writer: _LineWriter) -> None:
@@ -347,7 +344,6 @@ def process_report_xml(
     filenames = {
         "vulnerability": "vulnerability-list-{}.csv".format(stakeholder_tag),
         "information": "information-gathered-list{}.csv".format(stakeholder_tag),
-        "severity": "vulns-by-webapp-{}.csv".format(stakeholder_tag),
         "overview": "webapp-overview-{}.csv".format(stakeholder_tag),
         "links": "links-crawled-{}.csv".format(stakeholder_tag),
         "emails": "emails-found-{}.csv".format(stakeholder_tag),
@@ -358,17 +354,12 @@ def process_report_xml(
     qid_owasp: Dict[str, str] = {}
     summary = None
     generation_datetime = None
-    severity_totals = [0, 0, 0, 0, 0]
     flat_findings: dict[tuple[str, str], str] = {}
     appendix_applications: Counter = Counter()
     grouped_results = False
     flat_results = False
 
     with ExitStack() as stack:
-        severity_writer = _open_writer(
-            stack, asset_directory / filenames["severity"], False
-        )
-        severity_writer.write("WEBAPP,LEVEL 1,LEVEL 2,LEVEL 3,LEVEL 4,LEVEL 5,TOTAL")
         overview_writer = _open_writer(
             stack, asset_directory / filenames["overview"], False
         )
@@ -386,12 +377,6 @@ def process_report_xml(
                     summary = _summary_metrics(element)
                     _clear_element(element)
                 elif name == "SUMMARY_STAT":
-                    web_application, counts = _severity_row(element)
-                    for index, count in enumerate(counts):
-                        severity_totals[index] += count
-                    severity_writer.write(
-                        csv_row([web_application] + counts + [sum(counts)])
-                    )
                     _clear_element(element)
                 elif name == "QID" and parent_name == "QID_LIST":
                     qid, definition, group, owasp = _qid_definition(element)
@@ -456,6 +441,13 @@ def process_report_xml(
         sensitive_color=summary.sensitive_color,
     )
 
+    severity_rows: list[tuple[str, list[int]]] = []
+    flat_severity = (
+        {application: [0] * 5 for application in appendix_applications}
+        if flat_results
+        else {}
+    )
+    grouped_severity = [0] * 5
     severities = []
     ages = []
     fixed_monthly = initialize_monthly_counts(current_time)
@@ -483,9 +475,10 @@ def process_report_xml(
         rejected_writer = _open_writer(
             stack, asset_directory / filenames["rejected"], False
         )
+        email_heading = "Emails found for web application"
         attachment_writers = {
             LINKS_CRAWLED_QID: (links_writer, "Links for web application"),
-            EMAILS_FOUND_QID: (emails_writer, "Emails found for web application"),
+            EMAILS_FOUND_QID: (emails_writer, email_heading),
             REJECTED_LINKS_QID: (
                 rejected_writer,
                 "Rejected Links found for web application",
@@ -517,7 +510,7 @@ def process_report_xml(
                         )
                     else:
                         definition = qid_definitions[finding.qid]
-                        web_application, unused_url = _finding_application(
+                        application = _finding_application(
                             element, finding.finding_id, flat_applications
                         )
                         nonfixed_count += 1
@@ -533,12 +526,19 @@ def process_report_xml(
                             current_time,
                         )
                         qid_counts[finding.qid] += 1
-                        severities.append(definition.severity)
-                        ages.append(
-                            finding_age_days(finding.first_detected, current_time)
-                        )
+                        if finding.status in OPEN_VULNERABILITY_STATUSES:
+                            counts = (
+                                flat_severity[application]
+                                if flat_results
+                                else grouped_severity
+                            )
+                            increment_severity_count(counts, definition.severity)
+                            severities.append(definition.severity)
+                            ages.append(
+                                finding_age_days(finding.first_detected, current_time)
+                            )
                         vulnerability_writer.write(
-                            vulnerability_csv_row(finding, web_application, definition)
+                            vulnerability_csv_row(finding, application[0], definition)
                         )
                     _clear_element(element)
                 elif (
@@ -573,6 +573,10 @@ def process_report_xml(
                             attachment_writer.write(csv_row([value]))
                     _clear_element(element)
                 elif name == "WEB_APPLICATION" and parent_name == "RESULTS":
+                    severity_rows.append(
+                        (_required_text(element, "NAME"), grouped_severity)
+                    )
+                    grouped_severity = [0] * 5
                     _clear_element(element)
                 elif name == "SUMMARY_STAT":
                     _clear_element(element)
@@ -583,6 +587,27 @@ def process_report_xml(
                 elif name == "WEB_APPLICATION" and parent_name == "APPENDIX":
                     _clear_element(element)
 
+        if flat_results:
+            email_owners = {
+                flat_applications[identity]
+                for identity, qid in flat_findings.items()
+                if identity[0] == "INFORMATION_GATHERED" and qid == EMAILS_FOUND_QID
+            }
+            for application in appendix_applications.elements():
+                name = application[0]
+                severity_rows.append((name, flat_severity[application]))
+                if application not in email_owners:
+                    _write_application_heading(emails_writer, email_heading, name)
+        else:
+            for name in missing_application_names(
+                (name for name, counts in severity_rows),
+                (name for name, url in appendix_applications.elements()),
+            ):
+                severity_rows.append((name, [0] * 5))
+                _write_application_heading(emails_writer, email_heading, name)
+    severity_filename = write_severity_rows(
+        severity_rows, stakeholder_tag, asset_directory
+    )
     group_counts, owasp_counts = count_classifications(
         qid_counts, qid_groups, qid_owasp
     )
@@ -609,15 +634,11 @@ def process_report_xml(
             active_count=active_count,
         ),
         summary_metrics=summary,
-        severity_totals=(
-            str(severity_totals[0]),
-            str(severity_totals[1]),
-            str(severity_totals[2]),
-            str(severity_totals[3]),
-            str(severity_totals[4]),
+        severity_totals=severity_totals_from_rows(
+            counts for name, counts in severity_rows
         ),
         artifacts=ReportArtifactResult(
-            vulnerabilities_by_webapp=filenames["severity"],
+            vulnerabilities_by_webapp=severity_filename,
             application_overview=filenames["overview"],
             links_crawled=filenames["links"],
             emails_found=filenames["emails"],

@@ -4,13 +4,14 @@
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Dict, Tuple, Union
+from typing import Dict, Iterable, Tuple, Union
 
 # Third-Party Libraries
 from dateutil.relativedelta import relativedelta
 
 # First-Party Libraries
 from was_reports.reporting.report_transformer import (
+    OPEN_VULNERABILITY_STATUSES,
     parse_finding_datetime,
     parse_report,
 )
@@ -99,22 +100,71 @@ def calculate_summary_metrics(report_xml) -> SummaryMetrics:
     )
 
 
-def calculate_severity_totals(report_xml) -> Tuple[str, str, str, str, str]:
-    """Sum Qualys summary-stat levels using the legacy severity ordering."""
+def increment_severity_count(counts: list[int], severity: str) -> None:
+    """Count one open finding, rejecting severity values outside levels 1–5."""
+    if severity not in ("1", "2", "3", "4", "5"):
+        raise ValueError("Open Qualys finding has an invalid severity level.")
+    counts[int(severity) - 1] += 1
+
+
+def missing_application_names(
+    result_names: Iterable[str], appendix_names: Iterable[str]
+) -> Iterable[str]:
+    """Yield appendix names without a result container, matching names by occurrence."""
+    remaining = Counter(result_names)
+    for name in appendix_names:
+        if remaining[name]:
+            remaining[name] -= 1
+        else:
+            yield name
+
+
+def grouped_severity_rows(report_xml) -> list[tuple[str, list[int]]]:
+    """Count open findings per grouped application using the QID glossary."""
     report = parse_report(report_xml)
+    if report.xpath("./RESULTS/VULNERABILITY_LIST/VULNERABILITY"):
+        raise ValueError("Flat Qualys findings require verified application ownership.")
+    definitions = {
+        str(entry.QID): entry for entry in report.xpath("./GLOSSARY/QID_LIST/QID")
+    }
+    rows = []
+    for application in report.xpath("./RESULTS/WEB_APPLICATION"):
+        counts = [0, 0, 0, 0, 0]
+        for finding in application.xpath("./VULNERABILITY_LIST/VULNERABILITY"):
+            if str(finding.STATUS).strip().upper() in OPEN_VULNERABILITY_STATUSES:
+                increment_severity_count(
+                    counts, str(definitions[str(finding.QID)].SEVERITY)
+                )
+        rows.append((str(application.NAME), counts))
+    missing_names = missing_application_names(
+        (name for name, counts in rows),
+        (str(name) for name in report.xpath("./APPENDIX/WEB_APPLICATION/NAME")),
+    )
+    rows.extend((name, [0] * 5) for name in missing_names)
+    return rows
+
+
+def severity_totals_from_rows(
+    rows: Iterable[list[int]],
+) -> Tuple[str, str, str, str, str]:
+    """Sum the five columns of Attachment 2 for the section 4.2 table."""
     totals = [0, 0, 0, 0, 0]
-    for summary_stat in report.xpath("./SUMMARY/SUMMARY_STATS/SUMMARY_STAT"):
-        for severity_index in range(5):
-            level_name = "LEVEL{}".format(severity_index + 1)
-            totals[severity_index] += int(
-                summary_stat.xpath("./{}".format(level_name))[0]
-            )
+    for counts in rows:
+        for index, count in enumerate(counts):
+            totals[index] += count
     return (
         str(totals[0]),
         str(totals[1]),
         str(totals[2]),
         str(totals[3]),
         str(totals[4]),
+    )
+
+
+def calculate_severity_totals(report_xml) -> Tuple[str, str, str, str, str]:
+    """Return severity totals for open findings in grouped report XML."""
+    return severity_totals_from_rows(
+        counts for name, counts in grouped_severity_rows(report_xml)
     )
 
 

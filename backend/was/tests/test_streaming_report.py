@@ -254,6 +254,17 @@ class StreamingReportTests(unittest.TestCase):
             self.assertEqual(result.finding_metrics.new_count, 1)
             self.assertEqual(result.finding_metrics.fixed_count, 1)
             self.assertEqual(result.finding_metrics.active_count, 1)
+            self.assertEqual(result.severity_totals, ("0", "0", "0", "2", "0"))
+            self.assertEqual(result.transformation.severities, ["4", "4"])
+            with (assets / result.artifacts.vulnerabilities_by_webapp).open() as file:
+                severity_rows = list(csv.reader(file))[1:]
+            self.assertEqual(
+                severity_rows,
+                [
+                    ["Example Application", "0", "0", "0", "1", "0", "1"],
+                    ["No OS Application", "0", "0", "0", "1", "0", "1"],
+                ],
+            )
             self.assertEqual(
                 result.finding_metrics.group_counts["Information Disclosure"], 2
             )
@@ -289,6 +300,88 @@ class StreamingReportTests(unittest.TestCase):
                     "https://example.gov/one",
                 ],
             )
+            with (assets / result.artifacts.emails_found).open(newline="") as file:
+                self.assertEqual(
+                    list(csv.reader(file)),
+                    [
+                        [],
+                        ["Emails found for web application Example Application:"],
+                        ["user@example.gov"],
+                        [],
+                        ["Emails found for web application No OS Application:"],
+                    ],
+                )
+
+    def test_flat_email_attachment_lists_apps_when_all_have_zero_findings(self) -> None:
+        """Retain one empty section per appendix application in a flat empty report."""
+        with tempfile.TemporaryDirectory() as directory:
+            xml_path = Path(directory) / "flat.xml"
+            assets = Path(directory) / "assets"
+            _write_flat_report(xml_path)
+            root = etree.fromstring(xml_path.read_bytes())
+            for finding_list in root.find("RESULTS"):
+                finding_list.clear()
+            xml_path.write_bytes(etree.tostring(root))
+            client = Mock()
+            result = streaming_report.process_report_xml(
+                xml_path, "CUSTOMER", assets, client, CURRENT_TIME
+            )
+            with (assets / result.artifacts.emails_found).open(newline="") as file:
+                self.assertEqual(
+                    list(csv.reader(file)),
+                    [
+                        [],
+                        ["Emails found for web application Example Application:"],
+                        [],
+                        ["Emails found for web application No OS Application:"],
+                    ],
+                )
+            client.request.assert_not_called()
+
+    @patch.object(streaming_report, "write_sensitive_data_attachment")
+    def test_flat_severity_keeps_same_name_owners_separate(
+        self, unused_sensitive_writer
+    ) -> None:
+        """Keep zero rows and count reopened findings by the verified name/URL pair."""
+        with tempfile.TemporaryDirectory() as directory:
+            xml_path = Path(directory) / "flat.xml"
+            assets = Path(directory) / "assets"
+            _write_flat_report(xml_path)
+            root = etree.fromstring(xml_path.read_bytes())
+            root.findall("./APPENDIX/WEB_APPLICATION")[1].find(
+                "NAME"
+            ).text = "Example Application"
+            findings = root.findall("./RESULTS/VULNERABILITY_LIST/VULNERABILITY")
+            findings[0].find("STATUS").text = "Ignored"
+            findings[2].find("STATUS").text = "Reopened"
+            xml_path.write_bytes(etree.tostring(root))
+            client = Mock()
+            client.request.side_effect = lambda request: _flat_finding_response(
+                request
+            ).replace("No OS Application", "Example Application")
+
+            result = streaming_report.process_report_xml(
+                xml_path, "CUSTOMER", assets, client, CURRENT_TIME
+            )
+            with (assets / result.artifacts.vulnerabilities_by_webapp).open() as file:
+                rows = list(csv.reader(file))[1:]
+            self.assertEqual(
+                rows,
+                [
+                    ["Example Application", "0", "0", "0", "0", "0", "0"],
+                    ["Example Application", "0", "0", "0", "1", "0", "1"],
+                ],
+            )
+            self.assertEqual(result.severity_totals, ("0", "0", "0", "1", "0"))
+            self.assertEqual(result.transformation.severities, ["4"])
+            self.assertEqual(len(result.transformation.ages), 1)
+            self.assertEqual(result.finding_metrics.fixed_count, 1)
+            with (assets / result.artifacts.emails_found).open(newline="") as file:
+                heading = ["Emails found for web application Example Application:"]
+                self.assertEqual(
+                    list(csv.reader(file)),
+                    [[], heading, ["user@example.gov"], [], heading],
+                )
 
     def test_flat_report_requires_one_matching_appendix_entry(self) -> None:
         """Reject both an unlisted app URL and duplicate name/URL pairs."""
