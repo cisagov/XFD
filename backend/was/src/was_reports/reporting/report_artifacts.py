@@ -167,7 +167,7 @@ def write_information_attachment(
             csv_row([value])
             for value in _decoded_information_values(web_application, qid)
         )
-    if qid == EMAILS_FOUND_QID:
+    if qid in (EMAILS_FOUND_QID, REJECTED_LINKS_QID):
         for name in missing_application_names(
             (str(application.NAME) for application in applications),
             (str(name) for name in report.xpath("./APPENDIX/WEB_APPLICATION/NAME")),

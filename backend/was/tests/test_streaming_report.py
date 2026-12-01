@@ -312,6 +312,20 @@ class StreamingReportTests(unittest.TestCase):
                     ],
                 )
 
+            with (assets / result.artifacts.rejected_links).open(newline="") as file:
+                self.assertEqual(
+                    list(csv.reader(file)),
+                    [
+                        [],
+                        [
+                            "Rejected Links found for web application Example Application:"
+                        ],
+                        ["https://example.gov/rejected"],
+                        [],
+                        ["Rejected Links found for web application No OS Application:"],
+                    ],
+                )
+
     def test_flat_email_attachment_lists_apps_when_all_have_zero_findings(self) -> None:
         """Retain one empty section per appendix application in a flat empty report."""
         with tempfile.TemporaryDirectory() as directory:
@@ -337,6 +351,19 @@ class StreamingReportTests(unittest.TestCase):
                     ],
                 )
             client.request.assert_not_called()
+
+            with (assets / result.artifacts.rejected_links).open(newline="") as file:
+                self.assertEqual(
+                    list(csv.reader(file)),
+                    [
+                        [],
+                        [
+                            "Rejected Links found for web application Example Application:"
+                        ],
+                        [],
+                        ["Rejected Links found for web application No OS Application:"],
+                    ],
+                )
 
     @patch.object(streaming_report, "write_sensitive_data_attachment")
     def test_flat_severity_keeps_same_name_owners_separate(

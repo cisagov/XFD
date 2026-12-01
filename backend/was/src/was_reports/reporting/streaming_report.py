@@ -485,6 +485,10 @@ def process_report_xml(
             ),
         }
         last_attachment_application: dict[str, tuple[str, str]] = {}
+        heading_owners: dict[str, set[tuple[str, str]]] = {
+            EMAILS_FOUND_QID: set(),
+            REJECTED_LINKS_QID: set(),
+        }
 
         with xml_path.open("rb") as xml_file:
             for event, element in _iter_report(xml_file):
@@ -569,6 +573,8 @@ def process_report_xml(
                                 attachment_writer, heading, web_application
                             )
                             last_attachment_application[qid] = application
+                            if qid in heading_owners:
+                                heading_owners[qid].add(application)
                         for value in _decoded_data_values(element):
                             attachment_writer.write(csv_row([value]))
                     _clear_element(element)
@@ -588,23 +594,22 @@ def process_report_xml(
                     _clear_element(element)
 
         if flat_results:
-            email_owners = {
-                flat_applications[identity]
-                for identity, qid in flat_findings.items()
-                if identity[0] == "INFORMATION_GATHERED" and qid == EMAILS_FOUND_QID
-            }
             for application in appendix_applications.elements():
                 name = application[0]
                 severity_rows.append((name, flat_severity[application]))
-                if application not in email_owners:
-                    _write_application_heading(emails_writer, email_heading, name)
+                for qid, owners in heading_owners.items():
+                    if application not in owners:
+                        writer, heading = attachment_writers[qid]
+                        _write_application_heading(writer, heading, name)
         else:
             for name in missing_application_names(
                 (name for name, counts in severity_rows),
                 (name for name, url in appendix_applications.elements()),
             ):
                 severity_rows.append((name, [0] * 5))
-                _write_application_heading(emails_writer, email_heading, name)
+                for qid in heading_owners:
+                    writer, heading = attachment_writers[qid]
+                    _write_application_heading(writer, heading, name)
     severity_filename = write_severity_rows(
         severity_rows, stakeholder_tag, asset_directory
     )
