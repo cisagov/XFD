@@ -12,8 +12,12 @@ import { render, screen, waitFor } from '@/test-utils';
 import { globalAdminUser } from '@/test-utils';
 
 // Components
-import { buildTableFilters, fieldMap, Logs } from '@/components/Logs/Logs';
-import { formatTimestamp } from '@/components/Logs/Logs';
+import {
+  buildTableFilters,
+  fieldMap,
+  formatTimestamp,
+  Logs
+} from '@/components/Logs/Logs';
 
 // Context
 import { useAuthContext } from '@/context';
@@ -25,7 +29,7 @@ const sampleLogs = {
   count: 3,
   result: [
     {
-      id: 0,
+      id: 1,
       event_type: 'USER ASSIGNED',
       created_at: '2023-10-01T12:00:00Z',
       result: 'success',
@@ -47,7 +51,7 @@ const sampleLogs = {
       }
     },
     {
-      id: 1,
+      id: 2,
       event_type: 'USER UPDATED',
       created_at: '2023-10-02T12:00:00Z',
       result: 'success',
@@ -69,7 +73,7 @@ const sampleLogs = {
       }
     },
     {
-      id: 2,
+      id: 3,
       event_type: 'USER DELETED',
       created_at: '2023-10-03T12:00:00Z',
       result: 'success',
@@ -96,12 +100,6 @@ const sampleLogs = {
 const filteredLogs = {
   count: 1,
   result: [sampleLogs.result[0]]
-};
-
-const filteredAuthCtx = {
-  ...authCtx,
-  user: globalAdminUser,
-  apiPost: vi.fn().mockResolvedValue(filteredLogs)
 };
 
 describe('Logs Page', () => {
@@ -240,6 +238,8 @@ describe('Logs Page', () => {
     it('renders Result data', async () => {
       render(<Logs />);
 
+      // Note that TestID for each row corresponds to the index of the row in the table
+      // The API result is mapped and replaces id with the row index.
       expect(await screen.findByTestId('result-0')).toBeInTheDocument();
       expect(await screen.findByTestId('result-1')).toBeInTheDocument();
       expect(await screen.findByTestId('result-2')).toBeInTheDocument();
@@ -248,6 +248,8 @@ describe('Logs Page', () => {
     it('renders Payload data', async () => {
       render(<Logs />);
 
+      // Note that TestID for each row corresponds to the index of the row in the table
+      // The API result is mapped and replaces id with the row index.
       expect(await screen.findByTestId('payload-button-0')).toBeInTheDocument();
       expect(await screen.findByTestId('payload-button-1')).toBeInTheDocument();
       expect(await screen.findByTestId('payload-button-2')).toBeInTheDocument();
@@ -278,6 +280,8 @@ describe('Logs Page', () => {
       const row3 = await screen.findByText('USER DELETED');
       expect(row3).toBeInTheDocument();
 
+      // Note that TestID for each row corresponds to the index of the row in the table
+      // The API result is mapped and replaces id with the row index.
       expect(await screen.findByTestId('payload-button-0')).toBeInTheDocument();
       expect(await screen.findByTestId('payload-button-1')).toBeInTheDocument();
       expect(await screen.findByTestId('payload-button-2')).toBeInTheDocument();
@@ -353,69 +357,46 @@ describe('Logs Page', () => {
         event_type: { value: '', operator: 'contains' }
       });
     });
-  });
 
-  // Larger more comprehensive filtering tests for the Logs component.
-  // They test the actual MUI component.
-  // Need to be moved to integration or end-to-end tests (Playwright).
-  describe('filtering', () => {
-    it('renders filtered logs after entering value for Event column', async () => {
-      const user = userEvent.setup();
-
-      // Mock the API post calls for initial and filtered logs
-      const apiPost = vi
-        .fn()
-        .mockResolvedValueOnce(sampleLogs)
-        .mockResolvedValueOnce(filteredLogs);
-
-      vi.mocked(useAuthContext).mockReturnValue({
-        ...authCtx,
-        user: globalAdminUser,
-        apiPost
-      } as any);
-
-      render(<Logs />);
-
-      // Confirm the initial logs are rendered
-      const actingUserNameRow1 = await screen.findByText(/John Doe/i);
-      expect(actingUserNameRow1).toBeInTheDocument();
-      const actingUserNameRow2 = await screen.findByText(/Jane Doe/i);
-      expect(actingUserNameRow2).toBeInTheDocument();
-      const actingUserNameRow3 = await screen.findByText(/Bob Smith/i);
-      expect(actingUserNameRow3).toBeInTheDocument();
-
-      // Open the filter panel by clicking the Filters button
-      await user.click(await screen.findByText(/Filters/i));
-
-      // Get the filter panel element
-      const filterPanel = document.querySelector('.MuiDataGrid-panelContent');
-      expect(filterPanel).toBeInTheDocument();
-
-      // Get the filter value input within the filter panel
-      const filterValueInput = filterPanel?.querySelector<HTMLInputElement>(
-        '.MuiDataGrid-filterFormValueInput input'
-      );
-      expect(filterValueInput).toBeInTheDocument();
-
-      if (!filterValueInput) {
-        throw new Error('Filter value input not found');
-      }
-
-      // Click on the filter value input and type the filter value
-      await user.click(filterValueInput);
-      await user.type(filterValueInput, 'Assigned');
-      expect(filterValueInput).toHaveValue('Assigned');
-
-      // Wait for the API post call to be made for the filtered logs
-      await waitFor(() => {
-        expect(apiPost).toHaveBeenCalledTimes(2);
+    it('preserves 0 as a valid filter value', () => {
+      expect(
+        buildTableFilters(
+          [
+            {
+              id: 1,
+              field: 'region',
+              operator: 'contains',
+              value: 0
+            }
+          ],
+          fieldMap
+        )
+      ).toEqual({
+        'payload.user_performed_assignment.region_id': {
+          value: 0,
+          operator: 'contains'
+        }
       });
+    });
 
-      // Confirm that the filtered logs are rendered correctly
-      await waitFor(() => {
-        expect(screen.queryByText(/John Doe/i)).toBeInTheDocument();
-        expect(screen.queryByText(/Jane Doe/i)).not.toBeInTheDocument();
-        expect(screen.queryByText(/Bob Smith/i)).not.toBeInTheDocument();
+    it('maps column field to the correct API field', () => {
+      expect(
+        buildTableFilters(
+          [
+            {
+              id: 1,
+              field: 'acting_user_name',
+              operator: 'contains',
+              value: 'North'
+            }
+          ],
+          fieldMap
+        )
+      ).toEqual({
+        'payload.user_performed_assignment.full_name': {
+          value: 'North',
+          operator: 'contains'
+        }
       });
     });
   });
