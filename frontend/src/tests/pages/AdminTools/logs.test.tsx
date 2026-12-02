@@ -25,7 +25,7 @@ const sampleLogs = {
   count: 3,
   result: [
     {
-      id: 1,
+      id: 0,
       event_type: 'USER ASSIGNED',
       created_at: '2023-10-01T12:00:00Z',
       result: 'success',
@@ -47,7 +47,7 @@ const sampleLogs = {
       }
     },
     {
-      id: 2,
+      id: 1,
       event_type: 'USER UPDATED',
       created_at: '2023-10-02T12:00:00Z',
       result: 'success',
@@ -69,7 +69,7 @@ const sampleLogs = {
       }
     },
     {
-      id: 3,
+      id: 2,
       event_type: 'USER DELETED',
       created_at: '2023-10-03T12:00:00Z',
       result: 'success',
@@ -353,9 +353,11 @@ describe('Logs Page', () => {
       });
 
       // Confirm that the filtered logs are rendered correctly
-      expect(await screen.findByText(/John Doe/i)).toBeInTheDocument();
-      expect(await screen.findByText(/Jane Doe/i)).not.toBeInTheDocument();
-      expect(screen.queryByText(/Bob Smith/i)).not.toBeInTheDocument();
+      await waitFor(() => {
+        expect(screen.queryByText(/John Doe/i)).toBeInTheDocument();
+        expect(screen.queryByText(/Jane Doe/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Bob Smith/i)).not.toBeInTheDocument();
+      });
     });
   });
 });

@@ -68,6 +68,28 @@ export const formatTimestamp = (timestamp: string): string | null => {
   }
 };
 
+export const buildTableFilters = (
+  filters: Array<GridFilterItem>,
+  fieldMap: Record<string, string>
+) => {
+  return filters.reduce(
+    (acc, cur) => {
+      const field = fieldMap[cur.field] || cur.field;
+      let value = cur.value;
+
+      // Convert local time to UTC ISO string for timestamp filter
+      if (field === 'timestamp' && typeof value === 'string' && value) {
+        const localDate = new Date(value);
+        value = localDate.toISOString().slice(0, 16);
+      }
+
+      acc[field] = { value: value ?? '', operator: cur.operator };
+      return acc;
+    },
+    {} as { [key: string]: { value: any; operator: any } }
+  );
+};
+
 export const Logs: FC<LogsProps> = () => {
   const { apiPost } = useAuthContext();
   const [filters, setFilters] = useState<Array<GridFilterItem>>([]);
@@ -108,22 +130,7 @@ export const Logs: FC<LogsProps> = () => {
       result: 'result'
     };
 
-    const tableFilters = filters.reduce(
-      (acc, cur) => {
-        const field = fieldMap[cur.field] || cur.field;
-        let value = cur.value;
-
-        // Convert local time to UTC ISO string for timestamp filter
-        if (field === 'timestamp' && typeof value === 'string' && value) {
-          const localDate = new Date(value);
-          value = localDate.toISOString().slice(0, 16);
-        }
-
-        acc[field] = { value: value ?? '', operator: cur.operator };
-        return acc;
-      },
-      {} as { [key: string]: { value: any; operator: any } }
-    );
+    const tableFilters = buildTableFilters(filters, fieldMap);
 
     setIsLoading(true);
     setLoadingError(false);
