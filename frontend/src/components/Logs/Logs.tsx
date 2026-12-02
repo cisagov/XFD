@@ -67,9 +67,23 @@ export const formatTimestamp = (timestamp: string): string | null => {
     return null;
   }
 };
+export const fieldMap: Record<string, string> = {
+  event_type: 'event_type',
+  acting_user_name: 'payload.user_performed_assignment.full_name',
+  acting_user_email: 'payload.user_performed_assignment.email',
+  acted_on_user_name: 'payload.user.full_name',
+  acted_on_user_email: 'payload.user.email',
+  organization: 'payload.organization.name',
+  region: 'payload.user_performed_assignment.region_id',
+  role: 'payload.role',
+  state: 'payload.state',
+  user_type: 'payload.user.user_type',
+  created_at: 'timestamp',
+  result: 'result'
+};
 
 export const buildTableFilters = (
-  filters: Array<GridFilterItem>,
+  filters: GridFilterItem[],
   fieldMap: Record<string, string>
 ) => {
   return filters.reduce(
@@ -115,21 +129,6 @@ export const Logs: FC<LogsProps> = () => {
   });
 
   const fetchLogs = useCallback(async () => {
-    const fieldMap: Record<string, string> = {
-      event_type: 'event_type',
-      acting_user_name: 'payload.user_performed_assignment.full_name',
-      acting_user_email: 'payload.user_performed_assignment.email',
-      acted_on_user_name: 'payload.user.full_name',
-      acted_on_user_email: 'payload.user.email',
-      organization: 'payload.organization.name',
-      region: 'payload.user_performed_assignment.region_id',
-      role: 'payload.role',
-      state: 'payload.state',
-      user_type: 'payload.user.user_type',
-      created_at: 'timestamp',
-      result: 'result'
-    };
-
     const tableFilters = buildTableFilters(filters, fieldMap);
 
     setIsLoading(true);

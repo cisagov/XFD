@@ -12,7 +12,7 @@ import { render, screen, waitFor } from '@/test-utils';
 import { globalAdminUser } from '@/test-utils';
 
 // Components
-import { Logs } from '@/components/Logs/Logs';
+import { buildTableFilters, fieldMap, Logs } from '@/components/Logs/Logs';
 import { formatTimestamp } from '@/components/Logs/Logs';
 
 // Context
@@ -299,6 +299,65 @@ describe('Logs Page', () => {
     });
   });
 
+  describe('buildTableFilters helper', () => {
+    it('should build table filters correctly', () => {
+      expect(
+        buildTableFilters(
+          [
+            {
+              id: 1,
+              field: 'event_type',
+              operator: 'contains',
+              value: 'Assigned'
+            }
+          ],
+          fieldMap
+        )
+      ).toEqual({
+        event_type: { value: 'Assigned', operator: 'contains' }
+      });
+    });
+
+    it('uses an empty string when a filter value is undefined', () => {
+      expect(
+        buildTableFilters(
+          [
+            {
+              id: 1,
+              field: 'event_type',
+              operator: 'contains',
+              value: undefined
+            }
+          ],
+          fieldMap
+        )
+      ).toEqual({
+        event_type: { value: '', operator: 'contains' }
+      });
+    });
+
+    it('uses an empty string when a filter value is null', () => {
+      expect(
+        buildTableFilters(
+          [
+            {
+              id: 1,
+              field: 'event_type',
+              operator: 'contains',
+              value: null
+            }
+          ],
+          fieldMap
+        )
+      ).toEqual({
+        event_type: { value: '', operator: 'contains' }
+      });
+    });
+  });
+
+  // Larger more comprehensive filtering tests for the Logs component.
+  // They test the actual MUI component.
+  // Need to be moved to integration or end-to-end tests (Playwright).
   describe('filtering', () => {
     it('renders filtered logs after entering value for Event column', async () => {
       const user = userEvent.setup();
