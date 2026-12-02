@@ -27,6 +27,7 @@ from was_reports.reporting.report_artifacts import (
 )
 from was_reports.reporting.report_metrics import (
     FindingMetrics,
+    SensitiveContentCounts,
     SummaryMetrics,
     count_classifications,
     increment_monthly_counts,
@@ -392,6 +393,7 @@ def process_report_xml(
     qid_groups: Dict[str, str] = {}
     qid_owasp: Dict[str, str] = {}
     summary = None
+    sensitive_counts = SensitiveContentCounts()
     generation_datetime = None
     flat_findings: dict[tuple[str, str], str] = {}
     appendix_applications: Counter = Counter()
@@ -436,6 +438,20 @@ def process_report_xml(
                     _collect_flat_finding(element, flat_findings)
                     _clear_element(element)
                 elif (
+                    name == "SENSITIVE_CONTENT"
+                    and parent_name == "SENSITIVE_CONTENT_LIST"
+                ):
+                    container = element.getparent().getparent()
+                    if _local_name(container) == "WEB_APPLICATION":
+                        container = container.getparent()
+                    if (
+                        container is not None
+                        and _local_name(container) == "RESULTS"
+                        and container.getparent() is element.getroottree().getroot()
+                    ):
+                        sensitive_counts.record(element)
+                    _clear_element(element)
+                elif (
                     name == "INFORMATION_GATHERED"
                     and parent_name == "INFORMATION_GATHERED_LIST"
                 ):
@@ -474,14 +490,17 @@ def process_report_xml(
             for application in flat_applications.values()
         ):
             raise LookupError("Qualys finding application does not match the appendix.")
+    sensitive_content_count = sensitive_counts.excluding_fixed(
+        summary.sensitive_content_count
+    )
     summary = SummaryMetrics(
         start_date=generation_datetime[:11],
         security_risk=summary.security_risk,
         total_information_findings=summary.total_information_findings,
         web_application_count=summary.web_application_count,
-        sensitive_content_count=summary.sensitive_content_count,
+        sensitive_content_count=sensitive_content_count,
         risk_color=summary.risk_color,
-        sensitive_color=summary.sensitive_color,
+        sensitive_color=status_color(sensitive_content_count),
     )
 
     severity_rows: list[tuple[str, list[int]]] = []
@@ -629,6 +648,11 @@ def process_report_xml(
                         (_required_text(element, "NAME"), grouped_severity)
                     )
                     grouped_severity = [0] * 5
+                    _clear_element(element)
+                elif (
+                    name == "SENSITIVE_CONTENT"
+                    and parent_name == "SENSITIVE_CONTENT_LIST"
+                ):
                     _clear_element(element)
                 elif name == "SUMMARY_STAT":
                     _clear_element(element)

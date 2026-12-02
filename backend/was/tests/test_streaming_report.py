@@ -42,6 +42,7 @@ def _write_complete_report(path: Path) -> None:
     )
     root.insert(0, metrics_root.find("HEADER"))
     root.insert(1, metrics_root.find("SUMMARY"))
+    root.find("./SUMMARY/GLOBAL_SUMMARY/SENSITIVE_CONTENT").text = "0"
     root.append(artifacts_root.find("APPENDIX"))
 
     first_definition = root.find("./GLOSSARY/QID_LIST/QID")
@@ -130,6 +131,57 @@ def _flat_finding_response(request: QualysRequest) -> str:
 
 class StreamingReportTests(unittest.TestCase):
     """Validate streaming results against the established in-memory pipeline."""
+
+    def test_sensitive_content_excludes_fixed_in_both_parsers(self) -> None:
+        """Filter complete grouped and flat records and flag incomplete status data."""
+        cases = (
+            ("4", ("FIXED", "Fixed", " fixed ", "Fixed"), "0"),
+            ("4", ("New", "Active", "Re-Opened", "Fixed"), "3"),
+            ("1", ("Protected",), "1"),
+            ("0", (), "0"),
+            ("4", (), "N/A"),
+            ("4", ("Fixed",), "N/A"),
+            ("1", (None,), "N/A"),
+        )
+        for flat in (False, True):
+            for total, statuses, expected in cases:
+                with self.subTest(flat=flat, total=total, statuses=statuses):
+                    with tempfile.TemporaryDirectory() as directory:
+                        xml_path = Path(directory) / "report.xml"
+                        if flat:
+                            _write_flat_report(xml_path)
+                        else:
+                            _write_complete_report(xml_path)
+                        root = etree.fromstring(xml_path.read_bytes())
+                        root.find(
+                            "./SUMMARY/GLOBAL_SUMMARY/SENSITIVE_CONTENT"
+                        ).text = total
+                        parent = root.find(
+                            "RESULTS" if flat else "RESULTS/WEB_APPLICATION"
+                        )
+                        records = etree.SubElement(parent, "SENSITIVE_CONTENT_LIST")
+                        for status in statuses:
+                            finding = etree.SubElement(records, "SENSITIVE_CONTENT")
+                            if status is not None:
+                                etree.SubElement(finding, "STATUS").text = status
+                        report_bytes = etree.tostring(root)
+                        xml_path.write_bytes(report_bytes)
+                        client = Mock()
+                        client.request.side_effect = _flat_finding_response
+                        streamed = streaming_report.process_report_xml(
+                            xml_path,
+                            "CUSTOMER",
+                            Path(directory) / "assets",
+                            client,
+                            CURRENT_TIME,
+                        )
+                        for summary in (
+                            streamed.summary_metrics,
+                            report_metrics.calculate_summary_metrics(report_bytes),
+                        ):
+                            self.assertEqual(summary.sensitive_content_count, expected)
+                            if expected == "0":
+                                self.assertEqual(summary.sensitive_color, "5e9732")
 
     def test_process_report_matches_existing_outputs_and_metrics(self) -> None:
         """Preserve all legacy outputs while parsing the source only twice."""

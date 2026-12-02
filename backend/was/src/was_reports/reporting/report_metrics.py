@@ -82,12 +82,49 @@ def status_color(value: Union[str, int]) -> str:
     return "5e9732" if str(value) == "0" else "c41230"
 
 
+@dataclass
+class SensitiveContentCounts:
+    """Track status coverage and fixed findings without retaining sensitive data."""
+
+    classified: int = 0
+    fixed: int = 0
+    missing_status: bool = False
+
+    def record(self, finding) -> None:
+        """Classify one result using its direct STATUS, flagging unusable values."""
+        statuses = finding.findall("{*}STATUS")
+        if (
+            len(statuses) != 1
+            or next(statuses[0].iterchildren(), None) is not None
+            or not (statuses[0].text or "").strip()
+        ):
+            self.missing_status = True
+            return
+        self.classified += 1
+        if normalize_finding_status(statuses[0].text) == "FIXED":
+            self.fixed += 1
+
+    def excluding_fixed(self, reported_total: str) -> str:
+        """Return the nonfixed count, or N/A when the XML lacks complete detail."""
+        if self.missing_status or reported_total.strip() != str(self.classified):
+            return "N/A"
+        return str(self.classified - self.fixed)
+
+
 def calculate_summary_metrics(report_xml) -> SummaryMetrics:
     """Return global summary values from a Qualys WAS report."""
     report = parse_report(report_xml)
     generation_datetime = str(report.HEADER.GENERATION_DATETIME)
     security_risk = str(report.SUMMARY.GLOBAL_SUMMARY.SECURITY_RISK)
-    sensitive_content_count = str(report.SUMMARY.GLOBAL_SUMMARY.SENSITIVE_CONTENT)
+    sensitive_counts = SensitiveContentCounts()
+    for finding in report.xpath(
+        "./RESULTS/SENSITIVE_CONTENT_LIST/SENSITIVE_CONTENT | "
+        "./RESULTS/WEB_APPLICATION/SENSITIVE_CONTENT_LIST/SENSITIVE_CONTENT"
+    ):
+        sensitive_counts.record(finding)
+    sensitive_content_count = sensitive_counts.excluding_fixed(
+        str(report.SUMMARY.GLOBAL_SUMMARY.SENSITIVE_CONTENT)
+    )
     return SummaryMetrics(
         start_date=generation_datetime[:11],
         security_risk=security_risk,
