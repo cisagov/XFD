@@ -324,15 +324,29 @@ def _identity_text(element, name: str) -> str:
     return value if value.strip() else ""
 
 
-def _collect_flat_finding(element, findings: dict[tuple[str, str], str]) -> None:
-    """Index a flat finding's expected QID, rejecting repeated type/ID pairs."""
+def _collect_flat_finding(
+    element, findings: dict[tuple[str, str], str], fixed_vulnerability_ids: set[str]
+) -> None:
+    """Validate flat identities and queue only findings that need application data."""
     if _parent_name(element.getparent()) != "RESULTS":
         return
     finding_id = _identity_text(element, "ID")
     qid = _identity_text(element, "QID")
     identity = (_local_name(element), finding_id)
-    if not finding_id or not qid or identity in findings:
+    if (
+        not finding_id.isascii()
+        or not finding_id.isdecimal()
+        or not qid
+        or identity in findings
+        or (identity[0] == "VULNERABILITY" and finding_id in fixed_vulnerability_ids)
+    ):
         raise LookupError("Flat Qualys report contains an invalid finding identity.")
+    if identity[0] == "VULNERABILITY" and (
+        normalize_finding_status(_identity_text(element, "STATUS")) == "FIXED"
+    ):
+        # The second pass uses only XML dates and counts for fixed vulnerabilities.
+        fixed_vulnerability_ids.add(finding_id)
+        return
     findings[identity] = qid
 
 
@@ -396,6 +410,7 @@ def process_report_xml(
     sensitive_counts = SensitiveContentCounts()
     generation_datetime = None
     flat_findings: dict[tuple[str, str], str] = {}
+    fixed_vulnerability_ids: set[str] = set()
     appendix_applications: Counter = Counter()
     grouped_results = False
     flat_results = False
@@ -435,7 +450,9 @@ def process_report_xml(
                     ] += 1
                     _clear_element(element)
                 elif name == "VULNERABILITY" and parent_name == "VULNERABILITY_LIST":
-                    _collect_flat_finding(element, flat_findings)
+                    _collect_flat_finding(
+                        element, flat_findings, fixed_vulnerability_ids
+                    )
                     _clear_element(element)
                 elif (
                     name == "SENSITIVE_CONTENT"
@@ -455,7 +472,9 @@ def process_report_xml(
                     name == "INFORMATION_GATHERED"
                     and parent_name == "INFORMATION_GATHERED_LIST"
                 ):
-                    _collect_flat_finding(element, flat_findings)
+                    _collect_flat_finding(
+                        element, flat_findings, fixed_vulnerability_ids
+                    )
                     _clear_element(element)
                 elif name == "WEB_APPLICATION" and parent_name == "RESULTS":
                     grouped_results = True
@@ -474,7 +493,7 @@ def process_report_xml(
         raise LookupError("Flat Qualys report has an unsupported application layout.")
     flat_details = {}
     flat_applications = {}
-    if flat_findings:
+    if flat_findings or fixed_vulnerability_ids:
         if not appendix_applications or any(
             not name or not url for name, url in appendix_applications
         ):

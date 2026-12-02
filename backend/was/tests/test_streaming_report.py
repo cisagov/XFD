@@ -113,12 +113,15 @@ def _flat_finding_response(request: QualysRequest) -> str:
     payload = etree.fromstring(request.payload.encode())
     finding_type = payload.findtext("./filters/Criteria[@field='type']")
     typed_records = records[finding_type]
+    requested_ids = payload.findtext("./filters/Criteria[@field='id']").split(", ")
     response = etree.Element("ServiceResponse")
     etree.SubElement(response, "responseCode").text = "SUCCESS"
-    etree.SubElement(response, "count").text = str(len(typed_records))
+    etree.SubElement(response, "count").text = str(len(requested_ids))
     etree.SubElement(response, "hasMoreRecords").text = "false"
     data = etree.SubElement(response, "data")
     for number, (qid, (name, url)) in enumerate(typed_records, start=1):
+        if str(number) not in requested_ids:
+            continue
         finding = etree.SubElement(data, "Finding")
         etree.SubElement(finding, "id").text = str(number)
         etree.SubElement(finding, "qid").text = qid
@@ -309,9 +312,24 @@ class StreamingReportTests(unittest.TestCase):
                 xml_path, "CUSTOMER", assets, client, CURRENT_TIME
             )
             self.assertEqual(client.request.call_count, 2)
+            requested_ids = {}
+            for request_call in client.request.call_args_list:
+                payload = etree.fromstring(request_call.args[0].payload.encode())
+                finding_type = payload.findtext("./filters/Criteria[@field='type']")
+                requested_ids[finding_type] = set(
+                    payload.findtext("./filters/Criteria[@field='id']").split(", ")
+                )
+            self.assertEqual(
+                requested_ids,
+                {
+                    "VULNERABILITY": {"1", "3"},
+                    "INFORMATION_GATHERED": {"1", "2", "3", "4", "5"},
+                },
+            )
             self.assertEqual(result.finding_metrics.total_count, 3)
             self.assertEqual(result.finding_metrics.new_count, 1)
             self.assertEqual(result.finding_metrics.fixed_count, 1)
+            self.assertEqual(result.finding_metrics.fixed_monthly["August 2026"], 1)
             self.assertEqual(result.finding_metrics.active_count, 1)
             self.assertEqual(result.severity_totals, ("0", "0", "0", "2", "0"))
             self.assertEqual(result.transformation.severities, ["4", "4"])
@@ -382,6 +400,38 @@ class StreamingReportTests(unittest.TestCase):
                         ["https://example.gov/rejected"],
                         [],
                         ["Rejected Links found for web application No OS Application:"],
+                    ],
+                )
+
+    def test_flat_fixed_only_report_preserves_trends_without_lookup(self) -> None:
+        """Keep fixed XML counts, monthly trends, and empty application rows offline."""
+        with tempfile.TemporaryDirectory() as directory:
+            xml_path = Path(directory) / "flat.xml"
+            assets = Path(directory) / "assets"
+            _write_flat_report(xml_path)
+            root = etree.fromstring(xml_path.read_bytes())
+            root.find("./RESULTS/INFORMATION_GATHERED_LIST").clear()
+            for status in root.findall(
+                "./RESULTS/VULNERABILITY_LIST/VULNERABILITY/STATUS"
+            ):
+                status.text = " fIxEd "
+            xml_path.write_bytes(etree.tostring(root))
+            client = Mock()
+            result = streaming_report.process_report_xml(
+                xml_path, "CUSTOMER", assets, client, CURRENT_TIME
+            )
+            client.request.assert_not_called()
+            self.assertEqual(result.finding_metrics.total_count, 3)
+            self.assertEqual(result.finding_metrics.fixed_count, 3)
+            self.assertEqual(result.finding_metrics.fixed_monthly["August 2026"], 3)
+            self.assertEqual(result.finding_metrics.fixed_monthly["July 2026"], 0)
+            self.assertEqual(result.severity_totals, ("0",) * 5)
+            with (assets / result.artifacts.vulnerabilities_by_webapp).open() as file:
+                self.assertEqual(
+                    list(csv.reader(file))[1:],
+                    [
+                        ["Example Application"] + ["0"] * 6,
+                        ["No OS Application"] + ["0"] * 6,
                     ],
                 )
 
@@ -618,7 +668,7 @@ class StreamingReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base_directory = Path(directory)
             xml_path = base_directory / "flat.xml"
-            for invalid_id in ("1", "2,3"):
+            for invalid_id in ("1", "3", "2,3"):
                 with self.subTest(invalid_id=invalid_id):
                     _write_flat_report(xml_path)
                     root = etree.fromstring(xml_path.read_bytes())

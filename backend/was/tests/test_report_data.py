@@ -148,7 +148,7 @@ class ReportDataTests(unittest.TestCase):
     def test_finding_search_batches_exact_ids_by_type(self) -> None:
         """Query each typed ID once, including one ID owned by two different apps."""
         findings = {
-            ("INFORMATION_GATHERED", str(number)): "150009" for number in range(1, 116)
+            ("INFORMATION_GATHERED", str(number)): "150009" for number in range(1, 516)
         }
         findings[("VULNERABILITY", "7")] = "150001"
         owners = {
@@ -170,8 +170,8 @@ class ReportDataTests(unittest.TestCase):
             filters = {item.get("field"): item.text for item in criteria}
             finding_type = filters["type"]
             finding_ids = [value.strip() for value in filters["id"].split(",")]
-            self.assertLessEqual(len(finding_ids), 100)
-            self.assertEqual(payload.findtext("./preferences/verbose"), "true")
+            self.assertLessEqual(len(finding_ids), 500)
+            self.assertEqual(payload.findtext("./preferences/verbose"), "false")
             self.assertEqual(
                 payload.findtext("./preferences/limitResults"),
                 str(len(finding_ids) + 1),
@@ -191,6 +191,7 @@ class ReportDataTests(unittest.TestCase):
         client = Mock()
         client.request.side_effect = respond
         resolved = report_data.resolve_finding_applications(client, findings)
+        self.assertEqual(client.request.call_count, 3)
         self.assertCountEqual(requested, list(findings))
         self.assertEqual(resolved, {key: owners[key[0]] for key in findings})
 

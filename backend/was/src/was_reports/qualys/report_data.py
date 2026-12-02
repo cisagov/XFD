@@ -30,7 +30,7 @@ DETAIL_REPORT_TEMPLATE_ID = "2201149"
 CUSTOMER_PARENT_TAG = "WAS_CUSTOMERS"
 DEFAULT_CREATE_RECONCILE_TIMEOUT_SECONDS = 1800.0
 DEFAULT_CREATE_RECONCILE_POLL_SECONDS = 30.0
-FINDING_LOOKUP_BATCH_SIZE = 100
+FINDING_LOOKUP_BATCH_SIZE = 500
 LOGGER = logging.getLogger(__name__)
 
 
@@ -188,7 +188,7 @@ def resolve_finding_details(
                 finding_id: findings[(finding_type, finding_id)] for finding_id in batch
             }
             payload = E.ServiceRequest(
-                E.preferences(E.limitResults(str(len(batch) + 1)), E.verbose("true")),
+                E.preferences(E.limitResults(str(len(batch) + 1)), E.verbose("false")),
                 E.filters(
                     E.Criteria(", ".join(batch), field="id", operator="IN"),
                     E.Criteria(finding_type, field="type", operator="EQUALS"),
