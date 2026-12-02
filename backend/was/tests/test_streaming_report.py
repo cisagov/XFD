@@ -4,6 +4,7 @@
 from copy import deepcopy
 import csv
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -134,6 +135,55 @@ def _flat_finding_response(request: QualysRequest) -> str:
 
 class StreamingReportTests(unittest.TestCase):
     """Validate streaming results against the established in-memory pipeline."""
+
+    def test_request_controls_survive_both_parsers_as_visible_escapes(self) -> None:
+        """Preserve request text across chunk boundaries in grouped and flat reports."""
+        prefix = "test" * 10_000
+        payload = "a\x01\t&amp;" + prefix + "<![CDATA[<value>\x08\x10\n]]>\\x10"
+        expected = "a\\x01\t&" + prefix + "<value>\\x08\\x10\n\\x10"
+        for write_report in (_write_complete_report, _write_flat_report):
+            with self.subTest(layout=write_report.__name__):
+                with tempfile.TemporaryDirectory() as directory:
+                    assets = Path(directory)
+                    source = assets / "report.xml"
+                    write_report(source)
+                    root = etree.fromstring(source.read_bytes())
+                    root.find(".//REQUEST/BODY").text = "request-sentinel"
+                    original = etree.tostring(root).replace(
+                        b"request-sentinel", payload.encode()
+                    )
+                    source.write_bytes(original)
+                    parsed = report_transformer.parse_report(original)
+                    self.assertEqual(parsed.find(".//REQUEST/BODY").text, expected)
+                    client = Mock()
+                    client.request.side_effect = _flat_finding_response
+                    result = streaming_report.process_report_xml(
+                        source, "CUSTOMER", assets, client, CURRENT_TIME
+                    )
+                    output = assets / result.transformation.vulnerability_filename
+                    with output.open(encoding="utf-8", newline="") as stream:
+                        record = next(csv.DictReader(stream))
+                    self.assertTrue(record["PAYLOAD REQUEST"].endswith(expected))
+                    self.assertEqual(source.read_bytes(), original)
+
+    def test_control_repair_is_limited_to_vulnerability_request_text(self) -> None:
+        """Reject damaged metadata, markup, and other XML syntax even inside BODY."""
+        sample = (FIXTURE_DIRECTORY / "was_report_sample.xml").read_bytes()
+        for replacement in (
+            b'<BODY label="\x01"></BODY>',
+            b"<BODY><!--\x08--></BODY>",
+            b"<BODY><child>\x10</child></BODY>",
+            b"<BODY>&#1;</BODY>",
+            b"<BODY>\x01</OTHER>",
+            b"<BODY>\x01</BODY><URL>\x08</URL>",
+            b"<RESPONSE><BODY>\x01</BODY></RESPONSE>",
+        ):
+            with self.subTest(replacement=replacement):
+                damaged = sample.replace(b"<BODY></BODY>", replacement)
+                with self.assertRaises(etree.XMLSyntaxError):
+                    report_transformer.parse_report(damaged)
+                with self.assertRaises(etree.XMLSyntaxError):
+                    list(streaming_report._iter_report(BytesIO(damaged)))
 
     def test_sensitive_content_excludes_fixed_in_both_parsers(self) -> None:
         """Filter complete grouped and flat records and flag incomplete status data."""

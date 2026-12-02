@@ -14,6 +14,9 @@ from typing import Dict, Iterable, List, Optional, Union
 # Parsing is size bounded and uses an entity- and network-disabled parser.
 from lxml import objectify  # nosec B410
 
+# First-Party Libraries
+from was_reports.reporting.report_xml import RequestBodyReader
+
 VULNERABILITY_HEADER = (
     "VULN_ID,NAME,QID,SEVERITY,BASE CVSS,CWE,CVE,FIRST DETECTION,"
     "LAST DETECTION,GROUP,WEB APPLICATION,URL,PAYLOAD REQUEST,"
@@ -302,14 +305,22 @@ def parse_report(report_xml: Union[str, bytes, object]):
                 MAX_REPORT_XML_BYTES
             )
         )
-    return objectify.fromstring(
-        report_bytes,
+    reader = RequestBodyReader(io.BytesIO(report_bytes), MAX_REPORT_XML_BYTES)
+    tree = objectify.parse(
+        reader,
         parser=objectify.makeparser(
             resolve_entities=False,
             no_network=True,
             huge_tree=True,
         ),
     )
+    if reader.pending and not tree.docinfo.doctype:
+        for element in tree.iter("{*}BODY"):
+            body = reader.body_text(element)
+            if body is not None:
+                element._setText(body)
+    reader.validate()
+    return tree.getroot()
 
 
 def transform_report_to_csv(

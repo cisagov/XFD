@@ -55,6 +55,7 @@ from was_reports.reporting.report_transformer import (
     parse_potential,
     vulnerability_csv_row,
 )
+from was_reports.reporting.report_xml import RequestBodyReader
 
 SeverityTotals = Tuple[str, str, str, str, str]
 RECOGNIZED_REPORT_STATUSES = OPEN_VULNERABILITY_STATUSES | {
@@ -142,8 +143,9 @@ def _clear_element(element) -> None:
 
 def _iter_report(source: BinaryIO) -> Iterator[Tuple[str, etree._Element]]:
     """Yield secure streaming parse events for one report file."""
+    reader = RequestBodyReader(source)
     parser = etree.iterparse(
-        source,
+        reader,
         events=("start", "end"),
         resolve_entities=False,
         no_network=True,
@@ -162,7 +164,12 @@ def _iter_report(source: BinaryIO) -> Iterator[Tuple[str, etree._Element]]:
                 )
             if _local_name(element) != "WAS_WEBAPP_REPORT":
                 raise ValueError("Qualys report XML has an unexpected root element.")
+        if reader.pending and event == "end" and _local_name(element) == "BODY":
+            body = reader.body_text(element)
+            if body is not None:
+                element.text = body
         yield event, element
+    reader.validate()
 
 
 def _qid_definition(element) -> Tuple[str, QidDefinition, str, str]:

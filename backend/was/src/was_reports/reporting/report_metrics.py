@@ -68,13 +68,13 @@ class FindingMetrics:
 
 
 def risk_color(security_risk: str) -> str:
-    """Return the legacy report color for a Qualys security-risk label."""
+    """Return a six-digit report card color, using gray for unrated risks."""
     colors = {
         "High": "CB0000",
         "Medium": "FFC702",
         "Low": "32CB00",
     }
-    return colors.get(security_risk, "")
+    return colors.get(security_risk, "595959")
 
 
 def status_color(value: Union[str, int]) -> str:

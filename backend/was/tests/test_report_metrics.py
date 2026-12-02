@@ -47,6 +47,23 @@ class ReportMetricsTests(unittest.TestCase):
         self.assertEqual(metrics.risk_color, "CB0000")
         self.assertEqual(metrics.sensitive_color, "c41230")
 
+    def test_report_card_preserves_risk_labels_and_supplies_hex_colors(self) -> None:
+        """Keep the Qualys label and give XeLaTeX a valid color for each risk."""
+        report = FIXTURE_PATH.read_text()
+        for label, color in (
+            ("High", "CB0000"),
+            ("Medium", "FFC702"),
+            ("Low", "32CB00"),
+            ("None", "595959"),
+            ("Unrecognized", "595959"),
+        ):
+            with self.subTest(label=label):
+                metrics = report_metrics.calculate_summary_metrics(
+                    report.replace("<SECURITY_RISK>High", f"<SECURITY_RISK>{label}")
+                )
+                self.assertEqual(metrics.security_risk, label)
+                self.assertEqual(metrics.risk_color, color)
+
     def test_severity_totals_count_open_findings_instead_of_summary_rows(self) -> None:
         """Exclude fixed findings and ignore conflicting Qualys summary rows."""
         totals = report_metrics.calculate_severity_totals(FIXTURE_PATH.read_bytes())
