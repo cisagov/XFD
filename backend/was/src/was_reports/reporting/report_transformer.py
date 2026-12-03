@@ -14,6 +14,9 @@ from typing import Dict, Iterable, List, Optional, Union
 # Parsing is size bounded and uses an entity- and network-disabled parser.
 from lxml import objectify  # nosec B410
 
+# First-Party Libraries
+from was_reports.reporting.report_xml import RequestBodyReader
+
 VULNERABILITY_HEADER = (
     "VULN_ID,NAME,QID,SEVERITY,BASE CVSS,CWE,CVE,FIRST DETECTION,"
     "LAST DETECTION,GROUP,WEB APPLICATION,URL,PAYLOAD REQUEST,"
@@ -23,6 +26,7 @@ INFORMATION_HEADER = (
     "INFO_ID,NAME,QID,URL,LAST DETECTION,SEVERITY,DESCRIPTION,IMPACT,SOLUTION"
 )
 QUALYS_DATETIME_FORMAT = "%d %b %Y %I:%M%p %Z"
+OPEN_VULNERABILITY_STATUSES = frozenset({"ACTIVE", "NEW", "REOPENED"})
 MAX_REPORT_XML_BYTES = 256 * 1024 * 1024
 
 
@@ -143,6 +147,12 @@ def parse_potential(value: str) -> bool:
     return value.strip().lower() in ("1", "true", "yes")
 
 
+def normalize_finding_status(value: str) -> str:
+    """Convert Qualys's report spelling of Re-Opened to the API status."""
+    status = value.strip().upper()
+    return "REOPENED" if status == "RE-OPENED" else status
+
+
 def parse_vulnerability_finding(element) -> VulnerabilityFinding:
     """Parse one Qualys vulnerability element."""
     request_elements = element.xpath("./PAYLOADS/PAYLOAD/REQUEST")
@@ -158,7 +168,7 @@ def parse_vulnerability_finding(element) -> VulnerabilityFinding:
         first_detected=str(element.FIRST_TIME_DETECTED),
         last_detected=str(element.LAST_TIME_DETECTED),
         potential=parse_potential(str(element.POTENTIAL)),
-        status=str(element.STATUS),
+        status=normalize_finding_status(str(element.STATUS)),
         payload_request=payload_request,
         payload_response=payload_response,
     )
@@ -201,10 +211,23 @@ def parse_qid_definitions(report) -> Dict[str, QidDefinition]:
     return definitions
 
 
+def parse_finding_datetime(value: str) -> datetime:
+    """Return a Qualys detection time in UTC, raising ValueError for invalid dates.
+
+    Legacy timestamps use a zone name alone. When Qualys appends a signed
+    numeric offset to the name, use that offset to resolve the instant.
+    """
+    date_text, zone = value.rsplit(" ", 1)
+    label, offset = zone[:-5], zone[-5:]
+    if label.isascii() and label.isalpha() and offset.startswith(("+", "-")):
+        parsed = datetime.strptime(f"{date_text} {offset}", "%d %b %Y %I:%M%p %z")
+        return parsed.astimezone(timezone.utc)
+    return datetime.strptime(value, QUALYS_DATETIME_FORMAT).replace(tzinfo=timezone.utc)
+
+
 def finding_age_days(first_detected: str, current_time: datetime) -> int:
     """Return whole UTC days since a Qualys finding was first detected."""
-    detected_time = datetime.strptime(first_detected, QUALYS_DATETIME_FORMAT)
-    detected_time = detected_time.replace(tzinfo=timezone.utc)
+    detected_time = parse_finding_datetime(first_detected)
     resolved_current_time = current_time
     if resolved_current_time.tzinfo is None:
         resolved_current_time = resolved_current_time.replace(tzinfo=timezone.utc)
@@ -282,14 +305,22 @@ def parse_report(report_xml: Union[str, bytes, object]):
                 MAX_REPORT_XML_BYTES
             )
         )
-    return objectify.fromstring(
-        report_bytes,
+    reader = RequestBodyReader(io.BytesIO(report_bytes), MAX_REPORT_XML_BYTES)
+    tree = objectify.parse(
+        reader,
         parser=objectify.makeparser(
             resolve_entities=False,
             no_network=True,
             huge_tree=True,
         ),
     )
+    if reader.pending and not tree.docinfo.doctype:
+        for element in tree.iter("{*}BODY"):
+            body = reader.body_text(element)
+            if body is not None:
+                element._setText(body)
+    reader.validate()
+    return tree.getroot()
 
 
 def transform_report_to_csv(
@@ -328,13 +359,14 @@ def transform_report_to_csv(
             if vulnerability_finding.status == "FIXED":
                 continue
             qid_definition = qid_definitions[vulnerability_finding.qid]
-            severities.append(qid_definition.severity)
-            ages.append(
-                finding_age_days(
-                    vulnerability_finding.first_detected,
-                    resolved_current_time,
+            if vulnerability_finding.status in OPEN_VULNERABILITY_STATUSES:
+                severities.append(qid_definition.severity)
+                ages.append(
+                    finding_age_days(
+                        vulnerability_finding.first_detected,
+                        resolved_current_time,
+                    )
                 )
-            )
             vulnerability_lines.append(
                 vulnerability_csv_row(
                     finding=vulnerability_finding,

@@ -272,7 +272,10 @@ class ReportArtifactTests(unittest.TestCase):
             overview_text = (asset_directory / overview_filename).read_text()
             links_text = (asset_directory / links_filename).read_text()
 
-        self.assertIn("Example Application,1,2,3,4,5,15", vulnerability_text)
+        self.assertEqual(
+            vulnerability_text.splitlines()[1:],
+            ["Example Application,0,0,0,0,0,0", "No OS Application,0,0,0,0,0,0"],
+        )
         self.assertIn(
             "Example Application,https://example.gov,ALL,Linux",
             overview_text,
