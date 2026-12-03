@@ -152,7 +152,12 @@ class AssetHeaders(models.Model):
 
         managed = False
         db_table = "asset_headers"
-        unique_together = (("organizations_uid", "sub_url"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organizations_uid", "sub_url"],
+                name="asset_headers_organizations_uid_sub_url_key",
+            )
+        ]
 
 
 class AuthGroup(models.Model):
@@ -179,7 +184,12 @@ class AuthGroupPermissions(models.Model):
 
         managed = False
         db_table = "auth_group_permissions"
-        unique_together = (("group", "permission"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["group", "permission"],
+                name="auth_group_permissions_group_permission_key",
+            )
+        ]
 
 
 class AuthPermission(models.Model):
@@ -194,7 +204,12 @@ class AuthPermission(models.Model):
 
         managed = False
         db_table = "auth_permission"
-        unique_together = (("content_type", "codename"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["content_type", "codename"],
+                name="auth_permission_content_type_codename_key",
+            )
+        ]
 
 
 class AuthUser(models.Model):
@@ -230,7 +245,11 @@ class AuthUserGroups(models.Model):
 
         managed = False
         db_table = "auth_user_groups"
-        unique_together = (("user", "group"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "group"], name="auth_user_groups_user_group_key"
+            )
+        ]
 
 
 class AuthUserUserPermissions(models.Model):
@@ -245,7 +264,12 @@ class AuthUserUserPermissions(models.Model):
 
         managed = False
         db_table = "auth_user_user_permissions"
-        unique_together = (("user", "permission"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "permission"],
+                name="auth_user_user_permissions_user_permission_key",
+            )
+        ]
 
 
 class Cidrs(models.Model):
@@ -279,7 +303,12 @@ class Cidrs(models.Model):
 
         managed = False
         db_table = "cidrs"
-        unique_together = (("organizations_uid", "network"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organizations_uid", "network"],
+                name="cidrs_organizations_uid_network_key",
+            )
+        ]
 
 
 class CredentialBreaches(models.Model):
@@ -349,7 +378,12 @@ class CredentialExposures(models.Model):
 
         managed = False
         db_table = "credential_exposures"
-        unique_together = (("breach_name", "email", "organizations_uid"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["breach_name", "email", "organizations_uid"],
+                name="credential_exposures_breach_name_email_organizations_uid_key",
+            )
+        ]
 
 
 class CveInfo(models.Model):
@@ -402,7 +436,12 @@ class CyhyContacts(models.Model):
 
         managed = False
         db_table = "cyhy_contacts"
-        unique_together = (("org_id", "contact_type", "email", "name"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["org_id", "contact_type", "email", "name"],
+                name="cyhy_contacts_org_id_contact_type_email_name_key",
+            )
+        ]
 
 
 class CyhyDbAssets(models.Model):
@@ -428,7 +467,11 @@ class CyhyDbAssets(models.Model):
 
         managed = False
         db_table = "cyhy_db_assets"
-        unique_together = (("org_id", "network"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["org_id", "network"], name="cyhy_db_assets_org_id_network_key"
+            )
+        ]
 
 
 class CyhyPortScans(models.Model):
@@ -524,7 +567,12 @@ class DjangoContentType(models.Model):
 
         managed = False
         db_table = "django_content_type"
-        unique_together = (("app_label", "model"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["app_label", "model"],
+                name="django_content_type_app_label_model_key",
+            )
+        ]
 
 
 class DjangoMigrations(models.Model):
@@ -691,7 +739,12 @@ class DomainAlerts(models.Model):
 
         managed = False
         db_table = "domain_alerts"
-        unique_together = (("alert_type", "sub_domain_uid", "date", "new_value"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["alert_type", "sub_domain_uid", "date", "new_value"],
+                name="domain_alerts_alert_type_sub_domain_uid_date_new_value_key",
+            )
+        ]
 
 
 class DomainPermutations(models.Model):
@@ -733,7 +786,12 @@ class DomainPermutations(models.Model):
 
         managed = False
         db_table = "domain_permutations"
-        unique_together = (("domain_permutation", "organizations_uid"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["domain_permutation", "organizations_uid"],
+                name="domain_permutations_domain_permutation_organizations_uid_key",
+            )
+        ]
 
 
 class FlareEvents(models.Model):
@@ -773,7 +831,12 @@ class FlareEvents(models.Model):
 
         managed = False
         db_table = "flare_events"
-        unique_together = (("organizations_uid", "flare_uid"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organizations_uid", "flare_uid"],
+                name="flare_events_organizations_uid_flare_uid_key",
+            )
+        ]
 
 
 class FlareEventTypes(models.Model):
@@ -858,7 +921,12 @@ class IpsSubs(models.Model):
 
         managed = False
         db_table = "ips_subs"
-        unique_together = (("ip_hash", "sub_domain_uid"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["ip_hash", "sub_domain_uid"],
+                name="ips_subs_ip_hash_sub_domain_uid_key",
+            )
+        ]
 
 
 class Mentions(models.Model):
@@ -911,7 +979,11 @@ class OrgIdMap(models.Model):
 
         managed = False
         db_table = "org_id_map"
-        unique_together = (("cyhy_id", "pe_org_id"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cyhy_id", "pe_org_id"], name="org_id_map_cyhy_id_pe_org_id_key"
+            )
+        ]
 
 
 class OrgType(models.Model):
@@ -1082,7 +1154,12 @@ class PshttResults(models.Model):
 
         managed = False
         db_table = "pshtt_results"
-        unique_together = (("organizations_uid", "sub_domain_uid"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organizations_uid", "sub_domain_uid"],
+                name="pshtt_results_organizations_uid_sub_domain_uid_key",
+            )
+        ]
 
 
 class VwPshttDomainsToRun(models.Model):
@@ -1145,7 +1222,12 @@ class ReportSummaryStats(models.Model):
 
         managed = True
         db_table = "report_summary_stats"
-        unique_together = (("organizations_uid", "start_date"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organizations_uid", "start_date"],
+                name="report_summary_stats_organizations_uid_start_date_key",
+            )
+        ]
 
 
 class RootDomains(models.Model):
@@ -1169,7 +1251,12 @@ class RootDomains(models.Model):
 
         managed = False
         db_table = "root_domains"
-        unique_together = (("root_domain", "organizations_uid"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["root_domain", "organizations_uid"],
+                name="root_domains_root_domain_organizations_uid_key",
+            )
+        ]
 
 
 class TeamMembers(models.Model):
@@ -1234,6 +1321,12 @@ class SectorsOrgs(models.Model):
 
         managed = False
         db_table = "sectors_orgs"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["sector_uid", "organizations_uid"],
+                name="sectors_orgs_sector_uid_organizations_uid_key",
+            )
+        ]
 
 
 class ShodanAssets(models.Model):
@@ -1270,9 +1363,12 @@ class ShodanAssets(models.Model):
 
         managed = False
         db_table = "shodan_assets"
-        unique_together = (
-            ("organizations_uid", "ip", "port", "protocol", "timestamp"),
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organizations_uid", "ip", "port", "protocol", "timestamp"],
+                name="shodan_assets_organizations_uid_ip_port_protocol_timestamp_key",
+            )
+        ]
 
 
 class ShodanInsecureProtocolsUnverifiedVulns(models.Model):
@@ -1313,9 +1409,12 @@ class ShodanInsecureProtocolsUnverifiedVulns(models.Model):
 
         managed = False
         db_table = "old_shodan_insecure_protocols_unverified_vulns"
-        unique_together = (
-            ("organizations_uid", "ip", "port", "protocol", "timestamp"),
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organizations_uid", "ip", "port", "protocol", "timestamp"],
+                name="shodan_insecure_protocols_unverified_vulns_organizations_uid_ip_port_protocol_timestamp_key",
+            )
+        ]
 
 
 class ShodanVulns(models.Model):
@@ -1377,9 +1476,12 @@ class ShodanVulns(models.Model):
 
         managed = False
         db_table = "shodan_vulns"
-        unique_together = (
-            ("organizations_uid", "ip", "port", "protocol", "timestamp"),
-        )
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organizations_uid", "ip", "port", "protocol", "timestamp"],
+                name="shodan_vulns_organizations_uid_ip_port_protocol_timestamp_key",
+            )
+        ]
 
 
 class SubDomains(models.Model):
@@ -1413,7 +1515,12 @@ class SubDomains(models.Model):
 
         managed = False
         db_table = "sub_domains"
-        unique_together = (("sub_domain", "root_domain_uid"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["sub_domain", "root_domain_uid"],
+                name="sub_domains_sub_domain_root_domain_uid_key",
+            )
+        ]
 
 
 class TopCves(models.Model):
@@ -1436,7 +1543,11 @@ class TopCves(models.Model):
 
         managed = False
         db_table = "top_cves"
-        unique_together = (("cve_id", "date"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cve_id", "date"], name="top_cves_cve_id_date_key"
+            )
+        ]
 
 
 class TopCvesShodan(models.Model):
@@ -1461,7 +1572,12 @@ class TopCvesShodan(models.Model):
 
         managed = True
         db_table = "top_cves_shodan"
-        unique_together = (("cve_id", "collection_date"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cve_id", "collection_date"],
+                name="top_cves_shodan_cve_id_collection_date_key",
+            )
+        ]
 
 
 class TopicTotals(models.Model):
@@ -1562,7 +1678,12 @@ class WebAssets(models.Model):
 
         managed = False
         db_table = "web_assets"
-        unique_together = (("asset", "organizations_uid"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["asset", "organizations_uid"],
+                name="web_assets_asset_organizations_uid_key",
+            )
+        ]
 
 
 class WeeklyStatuses(models.Model):
@@ -1585,8 +1706,6 @@ class WeeklyStatuses(models.Model):
 
     class Meta:
         """Set WeeklyStatuses model metadata."""
-
-        # unique_together = (('week_ending', 'user_status'),)
 
         managed = True
         db_table = "weekly_statuses"
@@ -2595,7 +2714,12 @@ class XpanseCveService(models.Model):
 
         managed = True
         db_table = "xpanse_cve_services"
-        unique_together = (("xpanse_inferred_cve", "xpanse_service"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["xpanse_inferred_cve", "xpanse_service"],
+                name="xpanse_cve_services_xpanse_inferred_cve_xpanse_service_key",
+            )
+        ]
 
 
 class XpanseAlerts(models.Model):
@@ -2794,7 +2918,12 @@ class CpeProduct(models.Model):
 
         managed = True
         db_table = "cpe_product"
-        unique_together = (("cpe_product_name", "version_number"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["cpe_product_name", "version_number"],
+                name="cpe_product_cpe_product_name_version_number_key",
+            )
+        ]
 
 
 """
@@ -2923,7 +3052,12 @@ class WasReport(models.Model):
 
         managed = False
         db_table = "was_report"
-        unique_together = (("last_scan_date", "org_was_acronym"),)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["last_scan_date", "org_was_acronym"],
+                name="was_report_last_scan_date_org_was_acronym_key",
+            )
+        ]
 
 
 # --- CyHy Dash DB Tables ---
