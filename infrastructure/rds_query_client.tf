@@ -167,6 +167,22 @@ resource "aws_iam_role_policy" "rds_query_client_task_ecs_exec" {
           "ssmmessages:OpenDataChannel"
         ]
         Resource = "*"
+      },
+      {
+        Sid    = "WriteEcsExecTranscriptToQueryClientLogGroup"
+        Effect = "Allow"
+        Action = [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ]
+        Resource = "${aws_cloudwatch_log_group.rds_query_client.arn}:*"
+      },
+      {
+        # This action cannot be limited to the specific log group.
+        Sid      = "DescribeCloudWatchLogStreamsForEcsExec"
+        Effect   = "Allow"
+        Action   = ["logs:DescribeLogStreams"]
+        Resource = "*"
       }
     ]
   })
