@@ -183,6 +183,15 @@ resource "aws_iam_role_policy" "rds_query_client_task_ecs_exec" {
         Effect   = "Allow"
         Action   = ["logs:DescribeLogStreams"]
         Resource = "*"
+      },
+      {
+        Sid    = "AllowEcsExecToUseQueryClientLogsKmsKey"
+        Effect = "Allow"
+        Action = [
+          "kms:Decrypt",
+          "kms:DescribeKey"
+        ]
+        Resource = aws_kms_key.key.arn
       }
     ]
   })
