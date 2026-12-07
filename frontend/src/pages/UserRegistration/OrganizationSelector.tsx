@@ -260,7 +260,8 @@ export const OrganizationSelector: React.FC<OrganizationSelectorProps> = ({
                 display: 'none'
               },
             '& .MuiDataGrid-toolbarContainer': {
-              minHeight: 48,
+              // minHeight: 48,
+              justifyContent: 'flex-start',
               overflow: 'visible',
               paddingTop: 1.5,
               paddingBottom: 1
