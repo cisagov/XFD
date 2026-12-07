@@ -23,8 +23,8 @@ export default function CustomToolbar(props: CustomToolbarProps) {
     <GridToolbarContainer
       sx={{
         justifyContent: 'flex-start',
-        alignItems: 'center',
-        minHeight: 48,
+        // alignItems: 'center',
+        // minHeight: 48,
         overflow: 'visible',
         paddingTop: 1.5,
         paddingBottom: 1
@@ -51,6 +51,12 @@ export default function CustomToolbar(props: CustomToolbarProps) {
         <GridToolbarFilterButton />
       </Badge>
       <GridToolbarDensitySelector />
+      {/* <GridToolbarExport
+        csvOptions={{
+          fileName: 'CyHy Dashboard ' + props.exportTitle
+        }}
+        printOptions={{ disableToolbarButton: true }}
+      /> */}
       {props?.disableExport ? (
         <></>
       ) : (

@@ -298,7 +298,7 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
   const showAllVulnsButton = (
     <Button
       size="small"
-      sx={{ '& .MuiButton-startIcon': { mr: '2px', mb: '2px' } }}
+      // sx={{ '& .MuiButton-startIcon': { mr: '2px', mb: '2px' } }}
       startIcon={<DynamicFeed />}
       onClick={() => {
         setOnlyOpenVulns(false);
@@ -311,7 +311,7 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
   const showOpenVulnsButton = (
     <Button
       size="small"
-      sx={{ '& .MuiButton-startIcon': { mr: '2px', mb: '2px' } }}
+      // sx={{ '& .MuiButton-startIcon': { mr: '2px', mb: '2px' } }}
       startIcon={<Checklist />}
       onClick={() => {
         setOnlyOpenVulns(true);
@@ -710,7 +710,12 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
         )}
         <Paper
           elevation={2}
-          sx={{ width: '100%', minHeight: 200 }}
+          sx={{
+            width: '100%',
+            minHeight: 200,
+            minWidth: 0,
+            overflow: 'hidden'
+          }}
           aria-label="Vulnerabilities Table"
         >
           <CustomDataGrid<VulnerabilityRow>
