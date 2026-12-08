@@ -6,6 +6,6 @@ numpy
 openpyxl
 PyMuPDF
 pypdf>=3.9.0
-reportlab
+reportlab==4.0.9
 sshtunnel
 xlsxwriter
