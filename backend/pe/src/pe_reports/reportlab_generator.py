@@ -140,7 +140,7 @@ class ConditionalSpacer(Spacer):
 
     def wrap(self, availWidth, availHeight):
         """Change hight of spacer based on available height."""
-        height = min(self.height, availHeight - 1e-8)
+        height = max(0, min(self.height, availHeight - 1e-8))
         return (availWidth, height)
 
 
