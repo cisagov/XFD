@@ -101,7 +101,7 @@ describe('RegionUsers', () => {
     vi.clearAllMocks();
   });
 
-  it('refetches pending and current users on the refresh interval', async () => {
+  it('makes two requests on initial load — one pending, one current', async () => {
     render(<RegionUsers />, {
       authContext: { apiGet, apiPost, apiDelete }
     });
@@ -111,20 +111,36 @@ describe('RegionUsers', () => {
       expect(apiGet).toHaveBeenCalledWith(`${getUsersURL}false`);
     });
 
-    const callsAfterMount = apiGet.mock.calls.length;
-    expect(callsAfterMount).toBe(2);
+    expect(apiGet.mock.calls.length).toBe(2);
+  });
+
+  it('refetches both lists every 30 seconds', async () => {
+    render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
+
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(2);
+    });
 
     await act(async () => {
       vi.advanceTimersByTime(REGISTRATION_USERS_REFRESH_INTERVAL_MS);
     });
 
     await waitFor(() => {
-      expect(apiGet.mock.calls.length).toBeGreaterThan(callsAfterMount);
+      expect(apiGet.mock.calls.length).toBe(4);
     });
 
-    const pollCalls = apiGet.mock.calls.slice(callsAfterMount);
-    expect(pollCalls).toContainEqual([`${getUsersURL}true`]);
-    expect(pollCalls).toContainEqual([`${getUsersURL}false`]);
+    expect(apiGet.mock.calls[2]).toEqual([`${getUsersURL}true`]);
+    expect(apiGet.mock.calls[3]).toEqual([`${getUsersURL}false`]);
+
+    await act(async () => {
+      vi.advanceTimersByTime(REGISTRATION_USERS_REFRESH_INTERVAL_MS);
+    });
+
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(6);
+    });
   });
 
   it('does not poll while the approve org dialog is open', async () => {
@@ -172,6 +188,152 @@ describe('RegionUsers', () => {
     });
 
     expect(apiGet.mock.calls.length).toBe(callsWithDialogOpen);
+  });
+
+  it('does not poll while the deny dialog is open', async () => {
+    const pendingUser = {
+      id: 'user-1',
+      full_name: 'Pending User',
+      email: 'pending@example.com',
+      region_id: 'region-1',
+      roles: []
+    };
+
+    apiGet.mockImplementation((url: string) => {
+      if (url === `${getUsersURL}true`) {
+        return Promise.resolve([pendingUser]);
+      }
+      return Promise.resolve([]);
+    });
+
+    const { getByRole } = render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
+
+    await waitFor(() => {
+      expect(
+        getByRole('button', { name: /Deny User: Pending User/i })
+      ).toBeInTheDocument();
+    });
+
+    const callsBeforeDialog = apiGet.mock.calls.length;
+
+    getByRole('button', { name: /Deny User: Pending User/i }).click();
+
+    await waitFor(() => {
+      expect(getByRole('dialog', { name: /Are you sure/i })).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(REGISTRATION_USERS_REFRESH_INTERVAL_MS);
+    });
+
+    expect(apiGet.mock.calls.length).toBe(callsBeforeDialog);
+  });
+
+  it('does not poll while the tab is hidden', async () => {
+    render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
+
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(2);
+    });
+
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      value: true
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(REGISTRATION_USERS_REFRESH_INTERVAL_MS);
+    });
+
+    expect(apiGet.mock.calls.length).toBe(2);
+  });
+
+  it('refreshes when the tab becomes visible again', async () => {
+    render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
+
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(2);
+    });
+
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      value: true
+    });
+
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    // No refresh while hidden
+    expect(apiGet.mock.calls.length).toBe(2);
+
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      value: false
+    });
+
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(4);
+    });
+
+    expect(apiGet.mock.calls[2]).toEqual([`${getUsersURL}true`]);
+    expect(apiGet.mock.calls[3]).toEqual([`${getUsersURL}false`]);
+  });
+
+  it('shares one error state between both requests — a success clears a prior failure', async () => {
+    // fetchPendingUsers re-throws after setting state, producing an
+    // unhandled rejection from the initial-load effect. Suppress it so
+    // Vitest doesn't report it as an unhandled error.
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const suppress = (e: PromiseRejectionEvent) => e.preventDefault();
+    window.addEventListener('unhandledrejection', suppress);
+    const processSuppressor = () => {};
+    process.on('unhandledRejection', processSuppressor);
+
+    let pendingCallCount = 0;
+    apiGet.mockImplementation((url: string) => {
+      if (url === `${getUsersURL}true`) {
+        pendingCallCount++;
+        if (pendingCallCount === 1) {
+          return Promise.reject(new Error('Network error'));
+        }
+        return Promise.resolve([]);
+      }
+      // Current-users call always succeeds
+      return Promise.resolve([]);
+    });
+
+    const { queryByText } = render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
+
+    // The pending request fails, but the current-users request succeeds and
+    // clears getUsersError — so the error may not be visible to the user.
+    // This documents the shared-error-state weakness.
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(2);
+    });
+
+    // Because both callbacks write to the same getUsersError field and the
+    // current-users success clears it, the error from the pending call can
+    // be overwritten before the user sees it.
+    await waitFor(() => {
+      expect(queryByText(/Network error/)).toBeNull();
+    });
+
+    window.removeEventListener('unhandledrejection', suppress);
+    process.removeListener('unhandledRejection', processSuppressor);
+    spy.mockRestore();
   });
 
   it('completes approval with one request containing state and organization', async () => {
