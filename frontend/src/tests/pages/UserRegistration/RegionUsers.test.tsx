@@ -14,6 +14,9 @@ import { ENDPOINTS } from '@/constants/endpoints';
 // Pages
 import { RegionUsers } from '@/pages/UserRegistration/RegionUsers';
 
+// Types
+import { User } from '@/types';
+
 const REGISTRATION_USERS_REFRESH_INTERVAL_MS = 30_000;
 
 vi.mock('@mui/x-data-grid', async (importOriginal) => {
@@ -288,6 +291,58 @@ describe('RegionUsers', () => {
 
     expect(apiGet.mock.calls[2]).toEqual([`${getUsersURL}true`]);
     expect(apiGet.mock.calls[3]).toEqual([`${getUsersURL}false`]);
+  });
+
+  it('skips a refresh when one is already in flight', async () => {
+    let pendingResolve: (value: User[]) => void;
+    let callCount = 0;
+
+    apiGet.mockImplementation((url: string) => {
+      if (url === `${getUsersURL}true`) {
+        callCount++;
+        if (callCount === 1) {
+          // First pending call: hang until we resolve manually
+          return new Promise<User[]>((resolve) => {
+            pendingResolve = resolve;
+          });
+        }
+        return Promise.resolve([]);
+      }
+      return Promise.resolve([]);
+    });
+
+    render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
+
+    // Initial load fires: pending call is hanging, current call resolved
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith(`${getUsersURL}true`);
+      expect(apiGet).toHaveBeenCalledWith(`${getUsersURL}false`);
+    });
+    expect(apiGet.mock.calls.length).toBe(2);
+
+    // Timer fires while initial refresh is still in flight
+    await act(async () => {
+      vi.advanceTimersByTime(REGISTRATION_USERS_REFRESH_INTERVAL_MS);
+    });
+
+    // No additional calls — the in-flight guard blocked the timer refresh
+    expect(apiGet.mock.calls.length).toBe(2);
+
+    // Resolve the hanging request so the guard clears
+    await act(async () => {
+      pendingResolve!([]);
+    });
+
+    // Next timer tick should now go through
+    await act(async () => {
+      vi.advanceTimersByTime(REGISTRATION_USERS_REFRESH_INTERVAL_MS);
+    });
+
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(4);
+    });
   });
 
   it('shows a per-table error when one request fails and the other succeeds', async () => {

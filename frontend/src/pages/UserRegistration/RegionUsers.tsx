@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 
 // Material-UI Components
 import Alert from '@mui/material/Alert';
@@ -116,6 +116,8 @@ export const RegionUsers: React.FC = () => {
     (selectedUser.user_type === 'regionalAdmin' ||
       selectedUser.user_type === 'globalView');
 
+  const refreshInFlightRef = useRef(false);
+
   const fetchPendingUsers = useCallback(async () => {
     try {
       const rows = await apiGet<User[]>(`${getUsersURL}true`);
@@ -140,6 +142,16 @@ export const RegionUsers: React.FC = () => {
     }
   }, [apiGet, getUsersURL]);
 
+  const refreshRegistrationUsers = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    try {
+      await Promise.allSettled([fetchPendingUsers(), fetchCurrentUsers()]);
+    } finally {
+      refreshInFlightRef.current = false;
+    }
+  }, [fetchPendingUsers, fetchCurrentUsers]);
+
   const isRegistrationDialogOpen =
     dialogStates.isOrgDialogOpen ||
     dialogStates.isDenyDialogOpen ||
@@ -147,31 +159,22 @@ export const RegionUsers: React.FC = () => {
     dialogStates.isUserAlreadyApprovedDialogOpen;
 
   useEffect(() => {
-    fetchPendingUsers();
-    fetchCurrentUsers();
-  }, [fetchPendingUsers, fetchCurrentUsers]);
+    refreshRegistrationUsers();
+  }, [refreshRegistrationUsers]);
 
-  // Keep registration tables in sync with the server. Polling is paused while a
-  // dialog is open (so approve/deny flows are not disrupted) and while the tab
-  // is hidden. Does not reset session inactivity — that only tracks mouse/keyboard.
   useEffect(() => {
-    const refreshRegistrationTables = () => {
-      if (document.hidden || isRegistrationDialogOpen) {
-        return;
-      }
-      fetchPendingUsers();
-      fetchCurrentUsers();
+    const refreshIfActive = () => {
+      if (document.hidden || isRegistrationDialogOpen) return;
+      refreshRegistrationUsers();
     };
 
     const intervalId = window.setInterval(
-      refreshRegistrationTables,
+      refreshIfActive,
       REGISTRATION_USERS_REFRESH_INTERVAL_MS
     );
 
     const onVisibilityChange = () => {
-      if (!document.hidden) {
-        refreshRegistrationTables();
-      }
+      if (!document.hidden) refreshIfActive();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
@@ -179,7 +182,7 @@ export const RegionUsers: React.FC = () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [fetchPendingUsers, fetchCurrentUsers, isRegistrationDialogOpen]);
+  }, [refreshRegistrationUsers, isRegistrationDialogOpen]);
 
   const deleteUser = useCallback(
     async (user_id: string): Promise<boolean> => {
