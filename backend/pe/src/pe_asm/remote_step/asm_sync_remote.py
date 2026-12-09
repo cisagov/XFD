@@ -32,7 +32,7 @@ LOGGER = logging.getLogger(__name__)
 
 def run_asm_sync_remote(orgs_list):
     """Run the remote phase of the ASM Sync process."""
-    #Track the start time of the ASM Sync process
+    # Track the start time of the ASM Sync process
     upsert_cidrs_total_time = 0
     update_cidrs_status_total_time = 0
     enum_subs_from_roots_total_time = 0
@@ -111,7 +111,7 @@ def run_asm_sync_remote(orgs_list):
         update_ip_status_time = time.time() - update_ip_status_start
         update_ips_status_total_time += update_ip_status_time
         LOGGER.info("Finished updating statuses of this org's IPs...")
-        #Update the current status for subdomains
+        # Update the current status for subdomains
         LOGGER.info("Updating statuses of this org's subdomains...")
         update_subs_status_start = time.time()
         update_subs_status(curr_org_uid)
@@ -142,7 +142,7 @@ def run_asm_sync_remote(orgs_list):
         LOGGER.info(
             f"Finished running ASM Sync on {curr_org_name}, {idx + 1} of {len(orgs_df)}"
         )
-        
+
     sqs_asm_end = time.time()
     LOGGER.info(
         f"SQS ASM Sync execution time for {orgs_logging}: {str(timedelta(seconds=(sqs_asm_end - sqs_asm_start)))} (H:M:S)"
@@ -154,7 +154,7 @@ def run_asm_sync_remote(orgs_list):
         f"Total ASM Sync execution time for Updating Cidrs Status: {str(timedelta(seconds=update_cidrs_status_total_time))} (H:M:S)"
     )
     LOGGER.info(
-        F"Total ASM Sync execution time for Enumerating Subdomains from Roots: {str(timedelta(seconds=enum_subs_from_roots_total_time))} (H:M:S)"
+        f"Total ASM Sync execution time for Enumerating Subdomains from Roots: {str(timedelta(seconds=enum_subs_from_roots_total_time))} (H:M:S)"
     )
     LOGGER.info(
         f"Total ASM Sync execution time for Enumerating Subdomains from IPs: {str(timedelta(seconds=enum_subs_from_ips_total_time))} (H:M:S)"
