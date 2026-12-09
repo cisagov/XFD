@@ -54,7 +54,8 @@ type DialogStates = {
 };
 
 type ErrorStates = {
-  getUsersError: string;
+  getPendingUsersError: string;
+  getCurrentUsersError: string;
   getUpdateError: string;
   getDeleteError: string;
 };
@@ -71,7 +72,8 @@ type RegisterApprovalResponse = {
 /** Refresh pending/member tables while admins work on this page (ms). */
 const REGISTRATION_USERS_REFRESH_INTERVAL_MS = 30_000;
 const INITIAL_ERROR_STATES: ErrorStates = {
-  getUsersError: '',
+  getPendingUsersError: '',
+  getCurrentUsersError: '',
   getUpdateError: '',
   getDeleteError: ''
 };
@@ -118,10 +120,10 @@ export const RegionUsers: React.FC = () => {
     try {
       const rows = await apiGet<User[]>(`${getUsersURL}true`);
       setPendingUsers(rows);
-      setErrorStates((prev) => ({ ...prev, getUsersError: '' }));
+      setErrorStates((prev) => ({ ...prev, getPendingUsersError: '' }));
       return rows;
     } catch (e: any) {
-      setErrorStates((prev) => ({ ...prev, getUsersError: e.message }));
+      setErrorStates((prev) => ({ ...prev, getPendingUsersError: e.message }));
       throw e;
     }
   }, [apiGet, getUsersURL]);
@@ -130,10 +132,10 @@ export const RegionUsers: React.FC = () => {
     try {
       const rows = await apiGet<User[]>(`${getUsersURL}false`);
       setCurrentUsers(transformUserData(rows));
-      setErrorStates((prev) => ({ ...prev, getUsersError: '' }));
+      setErrorStates((prev) => ({ ...prev, getCurrentUsersError: '' }));
       return rows;
     } catch (e: any) {
-      setErrorStates((prev) => ({ ...prev, getUsersError: e.message }));
+      setErrorStates((prev) => ({ ...prev, getCurrentUsersError: e.message }));
       throw e;
     }
   }, [apiGet, getUsersURL]);
@@ -544,10 +546,10 @@ export const RegionUsers: React.FC = () => {
             }}
           />
         </Paper>
-        {errorStates.getUsersError && (
+        {errorStates.getPendingUsersError && (
           <Alert severity="error">
-            Error retrieving users from the database:{' '}
-            {errorStates.getUsersError}
+            Error retrieving pending users:{' '}
+            {errorStates.getPendingUsersError}
           </Alert>
         )}
         <Typography variant="h2" style={{ fontSize: '1.25rem' }} pb={2} pt={5}>
@@ -582,6 +584,12 @@ export const RegionUsers: React.FC = () => {
             }}
           />
         </Paper>
+        {errorStates.getCurrentUsersError && (
+          <Alert severity="error">
+            Error retrieving current users:{' '}
+            {errorStates.getCurrentUsersError}
+          </Alert>
+        )}
       </Box>
       <ConfirmDialog
         isOpen={dialogStates.isOrgDialogOpen}

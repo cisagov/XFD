@@ -290,26 +290,19 @@ describe('RegionUsers', () => {
     expect(apiGet.mock.calls[3]).toEqual([`${getUsersURL}false`]);
   });
 
-  it('shares one error state between both requests — a success clears a prior failure', async () => {
+  it('shows a per-table error when one request fails and the other succeeds', async () => {
     // fetchPendingUsers re-throws after setting state, producing an
-    // unhandled rejection from the initial-load effect. Suppress it so
-    // Vitest doesn't report it as an unhandled error.
+    // unhandled rejection from the initial-load effect.
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const suppress = (e: PromiseRejectionEvent) => e.preventDefault();
     window.addEventListener('unhandledrejection', suppress);
     const processSuppressor = () => {};
     process.on('unhandledRejection', processSuppressor);
 
-    let pendingCallCount = 0;
     apiGet.mockImplementation((url: string) => {
       if (url === `${getUsersURL}true`) {
-        pendingCallCount++;
-        if (pendingCallCount === 1) {
-          return Promise.reject(new Error('Network error'));
-        }
-        return Promise.resolve([]);
+        return Promise.reject(new Error('Pending fetch failed'));
       }
-      // Current-users call always succeeds
       return Promise.resolve([]);
     });
 
@@ -317,19 +310,16 @@ describe('RegionUsers', () => {
       authContext: { apiGet, apiPost, apiDelete }
     });
 
-    // The pending request fails, but the current-users request succeeds and
-    // clears getUsersError — so the error may not be visible to the user.
-    // This documents the shared-error-state weakness.
     await waitFor(() => {
       expect(apiGet.mock.calls.length).toBe(2);
     });
 
-    // Because both callbacks write to the same getUsersError field and the
-    // current-users success clears it, the error from the pending call can
-    // be overwritten before the user sees it.
     await waitFor(() => {
-      expect(queryByText(/Network error/)).toBeNull();
+      expect(queryByText(/Pending fetch failed/)).toBeInTheDocument();
     });
+
+    // Current-users error should not be set
+    expect(queryByText(/Error retrieving current users/)).toBeNull();
 
     window.removeEventListener('unhandledrejection', suppress);
     process.removeListener('unhandledRejection', processSuppressor);
