@@ -163,23 +163,31 @@ export const RegionUsers: React.FC = () => {
   }, [refreshRegistrationUsers]);
 
   useEffect(() => {
-    const refreshIfActive = () => {
-      if (document.hidden || isRegistrationDialogOpen) return;
-      refreshRegistrationUsers();
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      timeoutId = setTimeout(async () => {
+        if (!cancelled && !document.hidden && !isRegistrationDialogOpen) {
+          await refreshRegistrationUsers();
+        }
+        scheduleNext();
+      }, REGISTRATION_USERS_REFRESH_INTERVAL_MS);
     };
 
-    const intervalId = window.setInterval(
-      refreshIfActive,
-      REGISTRATION_USERS_REFRESH_INTERVAL_MS
-    );
+    scheduleNext();
 
     const onVisibilityChange = () => {
-      if (!document.hidden) refreshIfActive();
+      if (!document.hidden && !isRegistrationDialogOpen) {
+        refreshRegistrationUsers();
+      }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      window.clearInterval(intervalId);
+      cancelled = true;
+      if (timeoutId !== null) clearTimeout(timeoutId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [refreshRegistrationUsers, isRegistrationDialogOpen]);
