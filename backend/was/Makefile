@@ -28,6 +28,7 @@ TARGETS_REMOVED_TRACKER_IDS ?=
 RECOVERY_CAUSE ?=
 RECOVERY_CONFIRM ?=
 REPORT_RUN_ID ?=
+ARTIFACT ?=
 RECONCILIATION_ACTION ?= inspect
 RECONCILIATION_REFERENCE ?=
 RECONCILIATION_CONFIRM ?=
@@ -413,6 +414,26 @@ reconcile-email-delivery:
 	esac; \
 	docker run --rm $(DOCKER_HOST_USER) --env-file "$(ENV_FILE)" \
 	  --entrypoint was-reconcile-delivery "$(IMAGE)" "$$@"
+
+.PHONY: reconcile-qualys-report
+reconcile-qualys-report: export ARTIFACT := $(ARTIFACT)
+reconcile-qualys-report: export REPLACEMENT_CONFIRM := $(REPLACEMENT_CONFIRM)
+reconcile-qualys-report:
+	@test -n "$${REPORT_RUN_ID}" || { echo 'REPORT_RUN_ID is required.' >&2; exit 2; }
+	@case "$${ARTIFACT}" in detail|xml) ;; *) echo 'ARTIFACT must be detail or xml.' >&2; exit 2 ;; esac
+	@set -- --report-run-id "$${REPORT_RUN_ID}" --artifact "$${ARTIFACT}"; \
+	case "$${APPLY}" in \
+	  0) ;; 1) set -- "$$@" --apply ;; \
+	  *) echo 'APPLY must be 0 or 1.' >&2; exit 2 ;; \
+	esac; \
+	case "$${REPLACEMENT_CONFIRM}" in \
+	  '') ;; \
+	  REPLACE) test "$${APPLY}" = 1 || { echo 'Replacement requires APPLY=1.' >&2; exit 2; }; \
+	    set -- "$$@" --replace ;; \
+	  *) echo 'REPLACEMENT_CONFIRM must be empty or REPLACE.' >&2; exit 2 ;; \
+	esac; \
+	docker run --rm $(DOCKER_HOST_USER) --env-file "$${ENV_FILE}" \
+	  --entrypoint python "$${IMAGE}" -m was_reports.commands.reconcile_qualys_report "$$@"
 
 .PHONY: on-demand-report
 

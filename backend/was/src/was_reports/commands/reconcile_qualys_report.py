@@ -1,0 +1,185 @@
+"""Preview or reconcile one uncertain Qualys artifact on a failed WAS report run."""
+
+# Standard Python Libraries
+import argparse
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+import logging
+from pathlib import Path
+import sys
+from typing import Sequence
+
+# Third-Party Libraries
+from lxml.etree import XMLSyntaxError
+from psycopg2 import Error as DatabaseError
+from psycopg2.extensions import connection
+from requests import RequestException
+
+# First-Party Libraries
+from was_reports.data.qualys_reconciliation import (
+    ReconciliationState,
+    attach_report_id,
+    claim_replacement,
+    get_reconciliation_state,
+)
+from was_reports.qualys import report_data
+from was_reports.qualys.qualys_client import (
+    QualysClient,
+    QualysRequest,
+    create_qualys_client,
+)
+from was_reports.reporting.report_retrieval import report_request_name
+from was_reports.utils.database import connect
+from was_reports.utils.env import getenv
+from was_reports.utils.logging_config import configure_logging, exception_details
+from was_reports.utils.qualys_config import load_qualys_credentials_from_environment
+
+LOGGER = logging.getLogger(__name__)
+
+
+def _replacement_payload(
+    client: QualysClient, state: ReconciliationState, name: str, resource_root: Path
+) -> str:
+    """Verify the target and build the normal artifact payload before consuming intent."""
+    target = report_data.get_tag_details(client, state.target_tag, verify_identity=True)
+    if state.target_id is not None and str(state.target_id) != target.tag_id:
+        raise ValueError("The current Qualys tag ID differs from the saved target ID.")
+    template = resource_root / "assets" / "was_report.xml"
+    if state.artifact_label == "detail":
+        return report_data.build_detail_report_payload(name, target.tag_id, template)
+    return report_data.build_webapp_report_payload(name, target.tag_id, template)
+
+
+def reconcile(
+    conn: connection,
+    client: QualysClient,
+    report_run_id: int,
+    artifact_label: str,
+    *,
+    apply: bool = False,
+    replace: bool = False,
+    resource_root: Path = Path("/WAS_REPORT_RESOURCES"),
+) -> str:
+    """Inspect one failed artifact and optionally attach an ID or submit one replacement.
+
+    A successful database claim commits before the create POST. An interruption
+    leaves that claim consumed and a subsequent search can recover the remote ID.
+    """
+    if replace and not apply:
+        raise ValueError("Replacement confirmation requires --apply.")
+    if artifact_label not in ("detail", "xml") or report_run_id < 1:
+        raise ValueError("Select a positive run ID and a detail or xml artifact.")
+    state = get_reconciliation_state(conn, report_run_id, artifact_label)
+    name = report_request_name(
+        state.target_tag, "RUN-{}".format(report_run_id), artifact_label.upper()
+    )
+    report_format = "PDF" if artifact_label == "detail" else "XML"
+    label = f"Run {report_run_id}, tracker {state.tracker_id}, {name} ({report_format})"
+    matches = report_data.search_reports(
+        client, name, report_format, require_complete=True
+    )
+    if len(matches) > 1:
+        raise ValueError(
+            f"{label} has {len(matches)} exact matches. Review them in Qualys."
+        )
+    if matches:
+        report_id = matches[0].report_id
+        if not report_id.isascii() or not report_id.isdecimal() or len(report_id) > 64:
+            raise ValueError("The matched Qualys report has an invalid ID.")
+        if not apply:
+            return f"{label} has one match, ID {report_id}. Apply to attach it."
+    else:
+        if state.replacement_requested:
+            raise ValueError(
+                f"{label} has zero matches. Replacement was already requested. Preview again later."
+            )
+        minimum_age = timedelta(seconds=report_data.create_reconciliation_timeout())
+        eligible_at = state.completed_at + minimum_age
+        if not apply:
+            return (
+                f"{label} has zero matches. Check Qualys for reports created under the "
+                f"template name for this target and failure time ({state.completed_at.isoformat()}). "
+                f"Replacement requires explicit confirmation and is eligible from {eligible_at.isoformat()}."
+            )
+        if not replace:
+            raise ValueError(
+                f"{label} has zero matches. A replacement requires --replace."
+            )
+        if datetime.now(timezone.utc) < eligible_at:
+            raise ValueError(
+                f"{label} is too recent for replacement. Eligible from {eligible_at.isoformat()}."
+            )
+        payload = _replacement_payload(client, state, name, resource_root)
+        state = claim_replacement(conn, state, minimum_age)
+        response = client.request(
+            QualysRequest(
+                endpoint="/create/was/report",
+                http_method="post",
+                payload=payload,
+                retry_safe=False,
+            )
+        )
+        report_id = report_data.parse_created_report_id(response)
+        LOGGER.info(
+            "Qualys returned replacement ID %s for run %s (%s).",
+            report_id,
+            report_run_id,
+            artifact_label,
+        )
+    attach_report_id(conn, state, report_id)
+    return f"{label} reconciled with Qualys ID {report_id}. Resume the original report through its generation workflow."
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the preview-first CLI and return a nonzero status for blocked recovery."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report-run-id", required=True, type=int)
+    parser.add_argument("--artifact", required=True, choices=("detail", "xml"))
+    parser.add_argument(
+        "--apply", action="store_true", help="Attach the exact Qualys ID."
+    )
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="Authorize one replacement if the search is empty.",
+    )
+    arguments = parser.parse_args(argv)
+    if arguments.report_run_id < 1 or (arguments.replace and not arguments.apply):
+        parser.error("Use a positive run ID. --replace requires --apply.")
+    configure_logging()
+    try:
+        client = create_qualys_client(load_qualys_credentials_from_environment())
+        with closing(connect()) as conn:
+            result = reconcile(
+                conn,
+                client,
+                arguments.report_run_id,
+                arguments.artifact,
+                apply=arguments.apply,
+                replace=arguments.replace,
+                resource_root=Path(
+                    getenv("WAS_RESOURCE_ROOT") or "/WAS_REPORT_RESOURCES"
+                ),
+            )
+    except (ValueError, report_data.QualysReportCreationUncertainError) as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    except (
+        DatabaseError,
+        RequestException,
+        XMLSyntaxError,
+        LookupError,
+        RuntimeError,
+        OSError,
+    ) as error:
+        print(
+            f"Reconciliation stopped ({exception_details(error)}). Preview again before applying.",
+            file=sys.stderr,
+        )
+        return 1
+    print(result)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

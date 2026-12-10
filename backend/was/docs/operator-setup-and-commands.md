@@ -307,7 +307,9 @@ Stop sends `Ctrl-c` to the foreground coordinator so its cleanup can run. It
 does not kill the session or declare cleanup complete. Check status and console
 output afterward. Production does not provide a continuation command. Reconcile
 held customer delivery only through the guarded command after external
-verification. Preserve and escalate other uncertain Qualys, S3, analyst,
+verification. For a failed run with a missing Qualys ID, see the
+[Qualys reconciliation procedure](manual-report-recovery.md#reconcile-an-uncertain-qualys-report-creation).
+Preserve and escalate other uncertain Qualys, S3, analyst,
 standalone, or active database state before any replacement work.
 
 ### Recover a reboot-interrupted production batch
@@ -595,6 +597,7 @@ The following table is an index, not authorization to run a mutating command.
 | One manual tracker report | `make manual-report TAG="CUSTOMER_TAG"` | Qualys, database, S3, and SES writes |
 | New on-demand report | `make on-demand-report TAG="CUSTOMER_TAG"` | Qualys, database, and S3 writes |
 | Guarded manual recovery preview | `make recover-manual-reports MANUAL_TRACKER_IDS="123" RECOVERY_CAUSE="password-validation"` | Read-only preview |
+| Preview uncertain Qualys creation | `make reconcile-qualys-report REPORT_RUN_ID=123 ARTIFACT=detail` | Reads the failed run and searches Qualys for the detail PDF. Use `ARTIFACT=xml` for the XML report. |
 | Test replay preview | `make test-report-replay DAYS_BACK=7 TEST_RECIPIENTS="..."` | Read-only preview |
 | Targets Removed test preview | `make test-targets-removed TARGETS_REMOVED_TRACKER_IDS="123" TEST_RECIPIENTS="..."` | Read-only preview |
 | Capacity isolation checks | `make capacity-start TEST_RECIPIENTS="..."` | Read-only checks |
@@ -751,10 +754,10 @@ credentials or report passwords.
 - Preserve batch IDs, run IDs, logs, workload manifests, and database evidence.
 - Do not delete report runs or reset tracker state to force a retry.
 - Held email means SES acceptance may have occurred. Verify before delivery.
-- An uncertain Qualys create may have created a remote report. Reconcile by the
-  stored stable report name and ID before generation. No general operator command
-  resolves an uncertain creation outcome; preserve the run and Qualys evidence
-  and escalate rather than starting replacement generation.
+- For an uncertain Qualys create on a failed tracker-backed customer run,
+  preview the affected artifact with `make reconcile-qualys-report`. Follow
+  the [Qualys reconciliation procedure](manual-report-recovery.md#reconcile-an-uncertain-qualys-report-creation)
+  to attach a unique match or authorize a replacement after the waiting period.
 - There is no production continuation command. If interruption leaves `running`
   generation or `sending` delivery state, preserve the session and database
   evidence and stop new production starts. The coordinator rejects active or
