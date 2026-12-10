@@ -1644,6 +1644,55 @@ def test_add_user_to_org_v2_success():
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_add_user_to_org_v2_preapproval_does_not_mark_user_access():
+    """Saving a pending user's organization must not approve the user account."""
+    admin = User.objects.create(
+        first_name="Admin",
+        last_name="User",
+        email="{}@example.com".format(secrets.token_hex(4)),
+        user_type=UserType.REGIONAL_ADMIN,
+        region_id="region-1",
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+    )
+    organization = Organization.objects.create(
+        name="Test Organization",
+        root_domains=["test.com"],
+        ip_blocks=[],
+        is_passive=False,
+        state="CA",
+        region_id="region-1",
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+    )
+    user = User.objects.create(
+        first_name="Pending",
+        last_name="User",
+        email="{}@example.com".format(secrets.token_hex(4)),
+        user_type=UserType.STANDARD,
+        region_id="region-1",
+        invite_pending=True,
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+    )
+
+    response = client.post(
+        "/v2/organizations/{}/users".format(str(organization.id)),
+        headers={"Authorization": "Bearer {}".format(create_jwt_token(admin))},
+        json={"user_id": str(user.id), "role": "member", "pre_approval": True},
+    )
+
+    assert response.status_code == 200
+    user.refresh_from_db()
+    assert user.invite_pending is True
+    assert user.date_approved is None
+    assert user.approved_by is None
+    assert Role.objects.filter(
+        user=user, organization=organization, approved=True
+    ).exists()
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
 def test_add_user_to_org_v2_returns_existing_role_when_already_assigned():
     """Adding a user who already has a role for the org is idempotent (no 500)."""
     admin = User.objects.create(

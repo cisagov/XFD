@@ -248,7 +248,13 @@ export const RegionUsers: React.FC = () => {
             '{organization_id}',
             orgObject.id // Extract ID for the API call
           ),
-          { body: { user_id: selectedUser.id, role: 'user' } }
+          {
+            body: {
+              user_id: selectedUser.id,
+              role: 'user',
+              pre_approval: isSaveAction
+            }
+          }
         );
         return updateUser(selectedUser, isSaveAction);
       } catch (e: any) {

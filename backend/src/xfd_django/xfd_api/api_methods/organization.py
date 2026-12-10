@@ -869,7 +869,7 @@ def add_user_to_org_v2(organization_id: str, user_data, current_user):
             user_id=user.id, organization_id=organization.id
         ).first()
         if existing_role:
-            if existing_role.approved:
+            if existing_role.approved and not user_data.pre_approval:
                 _mark_user_access_granted(
                     user, existing_role.approved_by or current_user
                 )
@@ -898,7 +898,7 @@ def add_user_to_org_v2(organization_id: str, user_data, current_user):
                 user_id=user.id, organization_id=organization.id
             ).first()
             if existing_role:
-                if existing_role.approved:
+                if existing_role.approved and not user_data.pre_approval:
                     _mark_user_access_granted(
                         user, existing_role.approved_by or current_user
                     )
@@ -912,7 +912,8 @@ def add_user_to_org_v2(organization_id: str, user_data, current_user):
                 return _build_add_user_to_org_v2_response(existing_role)
             raise
 
-        _mark_user_access_granted(user, current_user)
+        if not user_data.pre_approval:
+            _mark_user_access_granted(user, current_user)
         return _build_add_user_to_org_v2_response(new_role)
 
     except HTTPException as http_exc:
