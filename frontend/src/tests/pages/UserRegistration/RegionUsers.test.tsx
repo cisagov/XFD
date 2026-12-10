@@ -17,7 +17,7 @@ import { RegionUsers } from '@/pages/UserRegistration/RegionUsers';
 // Types
 import { User } from '@/types';
 
-const REGISTRATION_USERS_REFRESH_INTERVAL_MS = 30_000;
+const REGISTRATION_USERS_REFRESH_INTERVAL_MS = 60_000;
 
 vi.mock('@mui/x-data-grid', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@mui/x-data-grid')>();

@@ -72,7 +72,7 @@ type RegisterApprovalResponse = {
 };
 
 /** Refresh pending/member tables while admins work on this page (ms). */
-const REGISTRATION_USERS_REFRESH_INTERVAL_MS = 30_000;
+const REGISTRATION_USERS_REFRESH_INTERVAL_MS = 60_000;
 const INITIAL_ERROR_STATES: ErrorStates = {
   getPendingUsersError: '',
   getCurrentUsersError: '',
