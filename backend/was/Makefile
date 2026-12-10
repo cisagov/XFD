@@ -352,7 +352,7 @@ manual-report:
 
 recover-manual-reports:
 	@test -n "$(MANUAL_TRACKER_IDS)" || (echo 'MANUAL_TRACKER_IDS is required.' >&2; exit 2)
-	@test "$(RECOVERY_CAUSE)" = 'password-validation' -o "$(RECOVERY_CAUSE)" = 'qualys-read-timeout' || (echo 'RECOVERY_CAUSE must be password-validation or qualys-read-timeout.' >&2; exit 2)
+	@test "$(RECOVERY_CAUSE)" = 'password-validation' -o "$(RECOVERY_CAUSE)" = 'qualys-read-timeout' -o "$(RECOVERY_CAUSE)" = 'http-400' || (echo 'RECOVERY_CAUSE must be password-validation, qualys-read-timeout, or http-400.' >&2; exit 2)
 	@set -- --tracker-ids "$(MANUAL_TRACKER_IDS)" --cause "$(RECOVERY_CAUSE)" --days-back "$(DAYS_BACK)"; \
 	if [ -n "$(TEST_RECIPIENTS)" ] && [ "$(TEST_RECIPIENTS)" != 'operator@example.gov' ]; then \
 	  set -- "$$@" --test-recipients "$(TEST_RECIPIENTS)"; \

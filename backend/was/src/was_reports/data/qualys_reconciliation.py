@@ -191,6 +191,17 @@ class ReconciledRunCheck:
     reason: str
 
 
+@dataclass(frozen=True)
+class FailedCreationRunCheck:
+    """Eligibility result for a run whose Qualys creation definitively failed."""
+
+    run_id: int
+    tracker_id: int | None
+    tag: str | None
+    eligible: bool
+    reason: str
+
+
 def _read_reconciled_state(
     conn: connection, run_id: int, *, lock: bool
 ) -> tuple[object, ...] | None:
@@ -387,6 +398,225 @@ def claim_reconciled_run_reset(
                            IN COALESCE(report_scan_notes, '')) > 0
                        OR POSITION('creation outcome is uncertain'
                            IN COALESCE(report_scan_notes, '')) > 0)
+                RETURNING id
+                """,
+                (tracker_id,),
+            )
+            if cursor.fetchone() is None:
+                conn.rollback()
+                return None
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    candidate = TrackerReportCandidate(
+        id=tracker_id,
+        tag=str(row[1]),
+        data_pull_date=cast(date, row[3]),
+        schedule_id=int(cast(Any, row[4])) if row[4] is not None else None,
+        assignee_id=int(cast(Any, row[5])) if row[5] is not None else None,
+        template=str(row[6]) if row[6] is not None else None,
+        tag_id=int(cast(Any, row[7])) if row[7] is not None else None,
+        organization_name=str(row[8]) if row[8] is not None else "",
+        report_run_id=run_id,
+        report_run_status=RUNNING,
+        governing_stakeholder_tag=governing_tag,
+    )
+    report_run = ReportRun(
+        id=run_id,
+        stakeholder_tag=governing_tag,
+        status=RUNNING,
+        generation_token=generation_token,
+    )
+    return candidate, report_run
+
+
+def _read_failed_creation_state(
+    conn: connection, run_id: int, *, lock: bool
+) -> tuple[object, ...] | None:
+    """Read an eligible run where Qualys creation definitively failed with no ID attached.
+
+    Returns a row containing tracker_id, tag, governing_tag, data_pull_date,
+    schedule_id, assignee_id, template, tag_id, organization_name, and
+    report_scan_notes, or None if no eligible run matches.
+
+    A run qualifies when its detail artifact status is CREATE_REQUESTED (Qualys
+    was contacted) with no ID attached, and the XML artifact was never attempted
+    (xml_status IS NULL). The error must not contain the uncertain-creation marker —
+    those runs must go through reconcile-qualys-report first. HTTP 400, HTTP 401,
+    and OperationCancelledError failures belong here when the operator has confirmed
+    no matching Qualys report exists.
+    """
+    lock_clause = " FOR UPDATE OF tracker, runs, owner" if lock else ""
+    query = (
+        """
+        SELECT
+            tracker.id,
+            tracker.tag,
+            runs.stakeholder_tag,
+            COALESCE(tracker.data_pull_date, tracker.scan_start_date, CURRENT_DATE),
+            tracker.schedule_id,
+            tracker.assignee_id,
+            tracker.template,
+            COALESCE(tracker.tag_id, exact_target.qualys_tag_id),
+            owner.customer_name,
+            tracker.report_scan_notes
+        FROM was_report_runs AS runs
+        JOIN was_daily_report_tracker AS tracker ON tracker.id = runs.source_tracker_id
+        JOIN was_stakeholders AS owner ON owner.tag = runs.stakeholder_tag
+        LEFT JOIN was_stakeholders AS exact_target ON exact_target.tag = tracker.tag
+        WHERE runs.id = %s
+          AND runs.delivery_purpose = 'customer'
+          AND runs.status = 'failed'
+          AND runs.completed_at IS NOT NULL
+          AND runs.emailed_at IS NULL
+          AND runs.email_claim_token IS NULL
+          AND COALESCE(runs.email_status, 'pending') IN ('pending', 'failed')
+          AND runs.qualys_detail_report_status = 'CREATE_REQUESTED'
+          AND runs.qualys_detail_report_id IS NULL
+          AND runs.qualys_xml_report_status IS NULL
+          AND runs.qualys_xml_report_id IS NULL
+          AND POSITION('QualysReportCreationUncertainError'
+                   IN COALESCE(runs.error_message, '')) = 0
+          AND POSITION('creation outcome is uncertain'
+                   IN COALESCE(runs.error_message, '')) = 0
+          AND runs.source_tracker_id IS NOT NULL
+          AND tracker.report_sent_date IS NULL
+          AND BTRIM(COALESCE(tracker.tag, '')) <> ''
+          AND COALESCE(tracker.template, '') <> 'Deactivated'
+          AND COALESCE(tracker.scan_execution_key, '') NOT LIKE 'legacy-import:%%'
+          AND owner.retired IS NOT TRUE
+          AND exact_target.retired IS NOT TRUE
+          AND NOT EXISTS (
+              SELECT 1 FROM was_report_runs AS active
+              LEFT JOIN was_daily_report_tracker AS active_tracker
+                ON active_tracker.id = active.source_tracker_id
+              WHERE (active.status = 'running' OR active.email_status = 'sending')
+                AND (active_tracker.tag = tracker.tag
+                     OR (active.source_tracker_id IS NULL
+                         AND active.stakeholder_tag = owner.tag))
+          )
+        """
+        + lock_clause
+    )
+    with conn.cursor() as cursor:
+        cursor.execute(query, (run_id,))
+        return cursor.fetchone()
+
+
+def check_failed_creation_run_state(
+    conn: connection, run_id: int
+) -> FailedCreationRunCheck:
+    """Preview whether a definitively-failed creation run is eligible for a fresh retry.
+
+    Returns an eligibility check without acquiring any write locks. A run is
+    eligible when its detail status is CREATE_REQUESTED with no ID attached, the
+    XML was never attempted, and the error is not the uncertain-creation type. The
+    operator must confirm in Qualys that no matching report exists before applying.
+    """
+    with conn:
+        row = _read_failed_creation_state(conn, run_id, lock=False)
+    if row is None:
+        return FailedCreationRunCheck(
+            run_id=run_id,
+            tracker_id=None,
+            tag=None,
+            eligible=False,
+            reason=(
+                "No eligible run found for direct retry. If the error was an "
+                "uncertain creation, use reconcile-qualys-report first."
+            ),
+        )
+    return FailedCreationRunCheck(
+        run_id=run_id,
+        tracker_id=int(cast(Any, row[0])),
+        tag=str(row[1]),
+        eligible=True,
+        reason="eligible (direct retry)",
+    )
+
+
+def claim_failed_creation_run_reset(
+    conn: connection, run_id: int
+) -> tuple[TrackerReportCandidate, ReportRun] | None:
+    """Atomically reset a definitively-failed creation run for a fresh Qualys attempt.
+
+    Clears qualys_detail_report_status and qualys_xml_report_status back to NULL
+    so the report generator can claim new Qualys report creation from scratch.
+    The operator must have confirmed in Qualys that no existing report matches this
+    run before calling this function.
+
+    Acquires tag locks, re-validates eligibility under the lock, resets the run row
+    to running with a new generation token, clears MANUAL failure notes from the
+    linked tracker row, and clears both Qualys status columns. Returns the candidate
+    info and claimed run on success, or None if state changed since preview.
+    """
+    generation_token = str(uuid4())
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT tracker.tag, runs.stakeholder_tag
+                FROM was_report_runs AS runs
+                JOIN was_daily_report_tracker AS tracker
+                  ON tracker.id = runs.source_tracker_id
+                WHERE runs.id = %s
+                """,
+                (run_id,),
+            )
+            identity = cursor.fetchone()
+        if identity is None or identity[0] is None or identity[1] is None:
+            conn.rollback()
+            return None
+        target_tag = str(identity[0])
+        governing_tag = str(identity[1])
+        for lock_tag in sorted({target_tag, governing_tag}):
+            lock_tracker_tag(conn, lock_tag)
+        row = _read_failed_creation_state(conn, run_id, lock=True)
+        if row is None:
+            conn.rollback()
+            return None
+        tracker_id = int(cast(Any, row[0]))
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE was_report_runs
+                SET status = %s,
+                    generation_token = %s,
+                    email_claim_token = NULL,
+                    output_path = NULL,
+                    artifact_type = NULL,
+                    completed_at = NULL,
+                    error_message = NULL,
+                    email_error = NULL,
+                    email_status = %s,
+                    email_claimed_at = NULL,
+                    qualys_detail_report_status = NULL,
+                    qualys_xml_report_status = NULL,
+                    updated_at = NOW()
+                WHERE id = %s
+                  AND status = 'failed'
+                  AND delivery_purpose = 'customer'
+                  AND qualys_detail_report_status = 'CREATE_REQUESTED'
+                  AND qualys_detail_report_id IS NULL
+                  AND qualys_xml_report_status IS NULL
+                  AND qualys_xml_report_id IS NULL
+                RETURNING id
+                """,
+                (RUNNING, generation_token, EMAIL_PENDING, run_id),
+            )
+            if cursor.fetchone() is None:
+                conn.rollback()
+                return None
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE was_daily_report_tracker
+                SET report_scan_notes = NULL,
+                    updated_at = NOW()
+                WHERE id = %s
+                  AND POSITION('MANUAL: Report generation failed:'
+                           IN COALESCE(report_scan_notes, '')) > 0
                 RETURNING id
                 """,
                 (tracker_id,),

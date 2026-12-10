@@ -1,17 +1,20 @@
-"""Re-generate and deliver customer reports after both Qualys artifacts are reconciled."""
+"""Re-generate and deliver customer reports after Qualys artifact failures are resolved."""
 
 # Standard Python Libraries
 import argparse
 import logging
 import sys
 from contextlib import closing
-from typing import Sequence
+from typing import Sequence, Union
 
 # First-Party Libraries
 from was_reports.commands.batch_runner import run_recent_scan_reports
 from was_reports.data.qualys_reconciliation import (
+    FailedCreationRunCheck,
     ReconciledRunCheck,
+    check_failed_creation_run_state,
     check_reconciled_run_state,
+    claim_failed_creation_run_reset,
     claim_reconciled_run_reset,
 )
 from was_reports.storage.s3_reports import S3_STORAGE
@@ -22,6 +25,8 @@ from was_reports.utils.logging_config import configure_logging, exception_detail
 LOGGER = logging.getLogger(__name__)
 
 CONFIRMATION = "RESUME"
+
+RunCheck = Union[ReconciledRunCheck, FailedCreationRunCheck]
 
 
 def run_ids(value: str) -> tuple[int, ...]:
@@ -45,11 +50,32 @@ def run_ids(value: str) -> tuple[int, ...]:
     return tuple(parsed)
 
 
-def _format_check(check: ReconciledRunCheck) -> str:
+def _check_run_state(conn, run_id: int) -> RunCheck:
+    """Return the eligibility check for one run, trying both recovery paths.
+
+    The reconciled path applies when the error was an uncertain Qualys creation
+    and both artifacts have been reconciled (or were never initiated). The direct
+    retry path applies when Qualys creation definitively failed (HTTP 400/401 or
+    OperationCancelledError) with no IDs attached. If neither path matches, returns
+    the blocked result from the reconciled path check.
+    """
+    reconciled = check_reconciled_run_state(conn, run_id)
+    if reconciled.eligible:
+        return reconciled
+    return check_failed_creation_run_state(conn, run_id)
+
+
+def _format_check(check: RunCheck) -> str:
     """Format one eligibility check result for operator review."""
     if check.eligible:
-        return "Run {}: eligible; tracker={}; tag={}.".format(
+        path_note = (
+            " (verify no Qualys report exists before applying)"
+            if isinstance(check, FailedCreationRunCheck)
+            else ""
+        )
+        return "Run {}: eligible{}; tracker={}; tag={}.".format(
             check.run_id,
+            path_note,
             check.tracker_id,
             check.tag,
         )
@@ -62,11 +88,17 @@ def _format_check(check: ReconciledRunCheck) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Preview or re-generate reports for run IDs whose both artifacts are reconciled.
+    """Preview or re-generate reports after Qualys artifact failures are resolved.
+
+    Two paths are supported. The reconciled path applies when the error was an
+    uncertain Qualys creation and both artifacts have since been reconciled using
+    reconcile-qualys-report. The direct retry path applies when Qualys creation
+    definitively failed (HTTP 400 or similar) and the operator has confirmed in
+    the Qualys UI that no matching report exists — the generator retries from
+    scratch with both Qualys status columns cleared.
 
     Preview checks eligibility without changing any state. Apply atomically resets
-    each run, then drives end-to-end generation and customer email delivery. Both
-    the detail and XML Qualys artifacts must be reconciled before a run is eligible.
+    each run, then drives end-to-end generation and customer email delivery.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -109,10 +141,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging()
 
     with closing(connect()) as conn:
-        checks = [
-            check_reconciled_run_state(conn, run_id)
-            for run_id in arguments.run_ids
-        ]
+        checks = [_check_run_state(conn, run_id) for run_id in arguments.run_ids]
 
     for check in checks:
         message = _format_check(check)
@@ -135,12 +164,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     source_email = require_env("WAS_EMAIL_SOURCE")
+    check_by_run_id: dict[int, RunCheck] = {check.run_id: check for check in checks}
     claimed_pairs = []
     claim_failures: list[tuple[int, str]] = []
     for run_id in arguments.run_ids:
         with closing(connect()) as conn:
             try:
-                result = claim_reconciled_run_reset(conn, run_id)
+                run_check = check_by_run_id[run_id]
+                if isinstance(run_check, FailedCreationRunCheck):
+                    result = claim_failed_creation_run_reset(conn, run_id)
+                else:
+                    result = claim_reconciled_run_reset(conn, run_id)
             except Exception as error:
                 claim_failures.append((run_id, exception_details(error)))
                 continue
