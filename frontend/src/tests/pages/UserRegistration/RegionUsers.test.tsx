@@ -153,7 +153,9 @@ describe('RegionUsers', () => {
 
     // Manual refresh is disabled while the initial request is in flight.
     await waitFor(() => {
-      expect(getByRole('button', { name: /Refresh user lists/i })).toBeDisabled();
+      expect(
+        getByRole('button', { name: /Refresh user lists/i })
+      ).toBeDisabled();
     });
     expect(apiGet.mock.calls.length).toBe(2);
 
