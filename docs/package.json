@@ -58,7 +58,6 @@
       "execa": "5.1.1"
     },
     "cookie": "^0.7.0",
-    "cross-spawn": "^7.1.1",
     "css-minimizer-webpack-plugin": "^5.0.0",
     "engine.io": "6.6.2",
     "gatsby": {
