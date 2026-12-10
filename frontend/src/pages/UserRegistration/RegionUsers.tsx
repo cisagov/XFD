@@ -591,8 +591,7 @@ export const RegionUsers: React.FC = () => {
         </Paper>
         {errorStates.getPendingUsersError && (
           <Alert severity="error">
-            Error retrieving pending users:{' '}
-            {errorStates.getPendingUsersError}
+            Error retrieving pending users: {errorStates.getPendingUsersError}
           </Alert>
         )}
         <Typography variant="h2" style={{ fontSize: '1.25rem' }} pb={2} pt={5}>
@@ -629,8 +628,7 @@ export const RegionUsers: React.FC = () => {
         </Paper>
         {errorStates.getCurrentUsersError && (
           <Alert severity="error">
-            Error retrieving current users:{' '}
-            {errorStates.getCurrentUsersError}
+            Error retrieving current users: {errorStates.getCurrentUsersError}
           </Alert>
         )}
       </Box>

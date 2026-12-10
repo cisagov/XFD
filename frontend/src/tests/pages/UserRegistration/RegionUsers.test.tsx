@@ -224,7 +224,9 @@ describe('RegionUsers', () => {
     getByRole('button', { name: /Deny User: Pending User/i }).click();
 
     await waitFor(() => {
-      expect(getByRole('dialog', { name: /Are you sure/i })).toBeInTheDocument();
+      expect(
+        getByRole('dialog', { name: /Are you sure/i })
+      ).toBeInTheDocument();
     });
 
     await act(async () => {
