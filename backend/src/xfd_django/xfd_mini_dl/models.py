@@ -1656,7 +1656,7 @@ class TicketEvent(models.Model):
     )
     port_scan = models.ForeignKey(
         "PortScan",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         db_column="port_scan_id",
         null=True,
         blank=True,
