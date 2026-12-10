@@ -8,6 +8,9 @@ of these resolved causes:
   password that the current existing-password validator now accepts.
 - `qualys-read-timeout`: report generation stopped on a safe Qualys read
   timeout, with no uncertain report-creation outcome.
+- `http-400`: Qualys definitively rejected the detail report creation request
+  with HTTP 400. No report was created. Use only after confirming in the Qualys
+  UI that no matching report exists for the affected run.
 
 Preview is the default and does not change data, generate reports, or send
 email:
@@ -144,6 +147,56 @@ If a match never appears, preserve the run ID and Qualys evidence for escalation
 
 Successful reconciliation ends with the Qualys ID attached. Generation, upload,
 and email are separate operator actions.
+
+## Retry runs with a definitive Qualys creation failure
+
+When Qualys definitively rejected the detail report creation (HTTP 400, HTTP
+401, or a cancelled connection) and the operator has confirmed in the Qualys UI
+that no matching report exists, `resume-reconciled-reports` can reset those runs
+and retry generation from scratch. This path clears `qualys_detail_report_status`
+and `qualys_xml_report_status` so the generator can claim new Qualys reports.
+
+It applies to runs where:
+
+- `qualys_detail_report_status` is `CREATE_REQUESTED` with no ID attached
+- the XML artifact was never attempted (`qualys_xml_report_status` is null)
+- the error is not the uncertain-creation type (which requires
+  `reconcile-qualys-report` first)
+
+Run `make report-errors DAYS_BACK=7` to find the affected WAS report run IDs.
+Confirm in the Qualys UI that no reports exist for each run before applying.
+
+Preview:
+
+```bash
+make resume-reconciled-reports REPORT_RUN_IDS="101,102"
+```
+
+Preview prints eligible runs with the note `(verify no Qualys report exists
+before applying)` to distinguish them from reconciled runs. Confirm every result
+before applying.
+
+```bash
+make resume-reconciled-reports REPORT_RUN_IDS="101,102" APPLY=1 RESUME_CONFIRM=RESUME
+```
+
+For runs whose error was specifically HTTP 400, `recover-manual-reports` with
+`RECOVERY_CAUSE=http-400` is an equivalent alternative that takes tracker IDs
+instead of run IDs:
+
+```bash
+make recover-manual-reports \
+  MANUAL_TRACKER_IDS="123,456" \
+  RECOVERY_CAUSE="http-400" \
+  DAYS_BACK=7 \
+  APPLY=1 \
+  RECOVERY_CONFIRM=RECOVER
+```
+
+The `resume-reconciled-reports` path handles HTTP 400, HTTP 401, and
+OperationCancelledError failures in one command. Use `recover-manual-reports`
+only when tracker IDs are more convenient than run IDs or the cause is
+specifically HTTP 400.
 
 ## Resume reports after reconciliation
 
