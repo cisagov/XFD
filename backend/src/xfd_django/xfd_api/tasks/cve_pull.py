@@ -1,6 +1,7 @@
 """Pull CVE data from Databricks (global) and queue rows for ingest."""
 
 # Standard Python Libraries
+import json
 import logging
 import os
 from time import monotonic
@@ -10,10 +11,12 @@ import uuid
 # Third-Party Libraries
 from xfd_api.tasks.utils.cloudwatch_metrics import cloudwatch_metric
 from xfd_api.tasks.utils.databricks_pull import (
+    SQS_MAX_BYTES,
     chunk_rows_by_size,
     get_or_create_queue,
     get_run_id,
     ingest_queue_name,
+    json_default,
     send_rows_message,
 )
 from xfd_api.tasks.utils.query_databricks import fetch_from_databricks_with_params
@@ -109,6 +112,25 @@ def main(event):
         )
 
         for message_rows in chunk_rows_by_size(rows):
+            # TODO (CRASM-XXXX): Some CVE rows (e.g. log4shell) have an affected_item
+            # field large enough to exceed the 1MB SQS limit as a single row. These
+            # are currently skipped and logged. Proper fix options:
+            #   1. Exclude affected_item from the SELECT if it's unused downstream
+            #   2. Truncate the field in the query (LEFT(CAST(affected_item AS STRING), N))
+            #   3. Route oversized rows through S3 instead of SQS
+            # Until resolved, affected CVE IDs will appear as ERROR logs in CloudWatch.
+            if len(message_rows) == 1:
+                row_size = len(json.dumps(message_rows, default=json_default).encode())
+                if row_size > SQS_MAX_BYTES:
+                    LOGGER.error(
+                        "CVE pull skipping oversized row | run_id=%s | cve_id=%s | "
+                        "row_bytes=%d",
+                        run_id,
+                        message_rows[0].get("cve_id"),
+                        row_size,
+                    )
+                    continue
+
             part += 1
             body_bytes = send_rows_message(
                 sqs,
