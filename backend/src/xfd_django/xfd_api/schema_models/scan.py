@@ -58,6 +58,9 @@ class ScanSchema(BaseModel):
 
     max_concurrent_tasks: Optional[int] = 500
 
+    # Polls its own queue for work messages; use with global_scan=True
+    queue_consumer: bool = False
+
 
 class GranularScan(BaseModel):
     """Granular scan model."""
@@ -131,6 +134,15 @@ class GenericMessageResponseModel(BaseModel):
 
     status: str
     message: str
+
+
+# Pull scan -> ingest scan launched alongside it
+DATABRICKS_SCANS = {
+    "port_scan_pull": "port_scan_ingest",
+    "vuln_scan_pull": "vuln_scan_ingest",
+    "ticket_pull": "ticket_ingest",
+    "cve_pull": "cve_ingest",
+}
 
 
 SCAN_SCHEMA = {
@@ -519,6 +531,15 @@ SCAN_SCHEMA = {
         description="Pull DomainPermutation data and push them to the DMZ sync endpoint.",
         max_concurrent_tasks=10000,
     ),
+    "port_scan_ingest": ScanSchema(
+        type="fargate",
+        is_passive=True,
+        global_scan=True,
+        queue_consumer=True,
+        cpu="2048",
+        memory="16384",
+        description="Ingest port scan rows queued by port_scan_pull",
+    ),
     "pshtt_scan": ScanSchema(
         type="fargate",
         is_passive=False,
@@ -535,5 +556,67 @@ SCAN_SCHEMA = {
         cpu="1024",
         memory="8192",
         description="Syncs pshtt scan results with the database and Elasticsearch.",
+    ),
+    "port_scan_pull": ScanSchema(
+        type="fargate",
+        is_passive=True,
+        global_scan=False,
+        cpu="1024",
+        memory="8192",
+        description="Pull port scan data from Databricks and push messages to SQS",
+        max_concurrent_tasks=10000,
+    ),
+    "vuln_scan_pull": ScanSchema(
+        type="fargate",
+        is_passive=True,
+        global_scan=False,
+        cpu="1024",
+        memory="8192",
+        description="Pull vulnerability scan data from Databricks and push messages to SQS",
+        max_concurrent_tasks=10000,
+    ),
+    "vuln_scan_ingest": ScanSchema(
+        type="fargate",
+        is_passive=True,
+        global_scan=True,
+        queue_consumer=True,
+        cpu="2048",
+        memory="16384",
+        description="Ingest vulnerability scan rows queued by vuln_scan_pull",
+    ),
+    "ticket_pull": ScanSchema(
+        type="fargate",
+        is_passive=True,
+        global_scan=False,
+        cpu="1024",
+        memory="8192",
+        description="Pull ticket data from Databricks and push messages to SQS",
+        max_concurrent_tasks=10000,
+    ),
+    "ticket_ingest": ScanSchema(
+        type="fargate",
+        is_passive=True,
+        global_scan=True,
+        queue_consumer=True,
+        cpu="2048",
+        memory="16384",
+        description="Ingest ticket rows queued by ticket_pull",
+    ),
+    "cve_pull": ScanSchema(
+        type="fargate",
+        is_passive=True,
+        global_scan=True,
+        cpu="1024",
+        memory="8192",
+        description="Pull CVE data from Databricks and push messages to SQS",
+    ),
+    "cve_ingest": ScanSchema(
+        type="fargate",
+        is_passive=True,
+        global_scan=True,
+        queue_consumer=True,
+        cpu="2048",
+        memory="16384",
+        description="Ingest CVE rows queued by cve_pull",
     ),
 }
