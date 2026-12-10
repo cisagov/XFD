@@ -85,7 +85,7 @@
     "sass": "^1.96.0",
     "serverless-better-credentials": "^2.0.1",
     "serverless-domain-manager": "^10.0.0",
-    "serverless-esbuild": "^1.57.0",
+    "serverless-esbuild": "^1.60.2",
     "serverless-iam-roles-per-function": "^3.2.0",
     "serverless-plugin-ifelse": "^1.0.7",
     "serverless-prune-versions": "^1.0.4",
