@@ -139,8 +139,8 @@ class ConditionalSpacer(Spacer):
     """Extend spacer to dynamically shrink if near the end of the page."""
 
     def wrap(self, availWidth, availHeight):
-        """Change hight of spacer based on available height."""
-        height = min(self.height, availHeight - 1e-8)
+        """Limit the gap to the available frame height."""
+        height = max(0, min(self.height, availHeight - 1e-8))
         return (availWidth, height)
 
 
@@ -647,8 +647,11 @@ def report_gen(data_dict, soc_med_included=False):
     )
 
     """Stream all the dynamic content to the report."""
-    # Create repeated elements
-    point12_spacer = ConditionalSpacer(1, 12)
+
+    def point12_spacer():
+        """Create a fresh spacer so postponement in one frame stays local to that placement."""
+        return ConditionalSpacer(1, 12)
+
     horizontal_line = HRFlowable(
         width="100%",
         thickness=1.5,
@@ -663,7 +666,7 @@ def report_gen(data_dict, soc_med_included=False):
 
     # *** Title Page ***
     Story.append(Paragraph("Prepared for: " + data_dict["department"], title_data))
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(Paragraph("Reporting Period: " + data_dict["dateRange"], title_data))
     Story.append(NextPageTemplate("ContentPage"))
     Story.append(PageBreak())
@@ -723,7 +726,7 @@ def report_gen(data_dict, soc_med_included=False):
     # *** Start Introduction Page ***
     Story.append(doHeading("1. Introduction", h1))
     Story.append(horizontal_line)
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(doHeading("1.1 Overview", h2))
     Story.append(
         Paragraph(
@@ -843,7 +846,7 @@ def report_gen(data_dict, soc_med_included=False):
     # *** Start Generating Summary Page ***
     Story.append(doHeading("2. Summary of Findings", h1))
     Story.append(horizontal_line)
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(doHeading("2.1 Summary of Tracked Data & Key Metrics", h2))
     Story.append(Spacer(1, 425))
     Story.append(doHeading("2.2 Raw Data Links", h2))
@@ -864,7 +867,7 @@ def report_gen(data_dict, soc_med_included=False):
     # *** Start Generating Creds Page ***
     Story.append(doHeading("3. Detailed Results", h1))
     Story.append(horizontal_line)
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(doHeading("3.1 Credential Publication and Abuse", h2))
     Story.append(
         Paragraph(
@@ -932,7 +935,7 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     # Figure 1:
     Story.append(
         KeepTogether(
@@ -967,7 +970,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(
                     f"""
                     Table {table_num}. Breach Details.
@@ -983,7 +986,7 @@ def report_gen(data_dict, soc_med_included=False):
             ]
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(PageBreak())
     table_num += 1
 
@@ -999,7 +1002,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
             ]
         )
     )
@@ -1051,7 +1054,7 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(
         doHeading(
             f"""
@@ -1068,7 +1071,7 @@ def report_gen(data_dict, soc_med_included=False):
             [body, None],
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     table_num += 1
     # Table 3:
     Story.append(
@@ -1082,7 +1085,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(
                     f"""
                     Table {table_num}. Suspected Domain Masquerading Results.
@@ -1100,7 +1103,7 @@ def report_gen(data_dict, soc_med_included=False):
             [body, body, body, body, body],
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(PageBreak())
     table_num += 1
 
@@ -1115,7 +1118,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
             ]
         )
     )
@@ -1176,7 +1179,7 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     # Figure 2:
     Story.append(
         KeepTogether(
@@ -1191,7 +1194,7 @@ def report_gen(data_dict, soc_med_included=False):
             ]
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     # Table 4:
     Story.append(
         doHeading(
@@ -1209,7 +1212,7 @@ def report_gen(data_dict, soc_med_included=False):
             [None, body, None],
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     fig_num += 1
     table_num += 1
     # Table 5:
@@ -1232,7 +1235,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(
                     f"""
                     Table {table_num}. Shodan-Verified Vulnerabilities.
@@ -1248,7 +1251,7 @@ def report_gen(data_dict, soc_med_included=False):
             ]
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     table_num += 1
     # Figure 3:
     Story.append(
@@ -1263,7 +1266,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(
                     """
                     Figure 3. Suspected Vulnerabilities.
@@ -1329,7 +1332,7 @@ def report_gen(data_dict, soc_med_included=False):
             style=body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(Paragraph(f"3.4.{sub_section} Dark Web Mentions", h3))
     sub_section += 1
     Story.append(
@@ -1341,7 +1344,7 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(
         KeepTogether(
             [
@@ -1370,7 +1373,7 @@ def report_gen(data_dict, soc_med_included=False):
                         """,
                         body,
                     ),
-                    point12_spacer,
+                    point12_spacer(),
                     doHeading(
                         f"""
                         Table {table_num}. Chats and Risk Scores.
@@ -1392,7 +1395,7 @@ def report_gen(data_dict, soc_med_included=False):
                 ],
             )
         )
-        Story.append(point12_spacer)
+        Story.append(point12_spacer())
         sub_section += 1
         table_num += 1
     Story.append(
@@ -1410,7 +1413,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(
                     "Table " + str(table_num) + ". Dark Web Posts and Risk Scores.",
                     table,
@@ -1430,7 +1433,7 @@ def report_gen(data_dict, soc_med_included=False):
             ],
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     sub_section += 1
     table_num += 1
     Story.append(
@@ -1444,7 +1447,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(f"Table {table_num}. Asset Alerts.", table),
             ]
         )
@@ -1459,7 +1462,7 @@ def report_gen(data_dict, soc_med_included=False):
     )
     sub_section += 1
     table_num += 1
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(
         KeepTogether(
             [
@@ -1474,7 +1477,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(f"Table {table_num}. Threat Actors.", table),
             ]
         )
@@ -1487,7 +1490,7 @@ def report_gen(data_dict, soc_med_included=False):
             [body, None],
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     sub_section += 1
     table_num += 1
     Story.append(
@@ -1503,7 +1506,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(f"Table {table_num}. Alerts of Potential Threats.", table),
             ]
         )
@@ -1516,7 +1519,7 @@ def report_gen(data_dict, soc_med_included=False):
             [body_centered, body, None],
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     sub_section += 1
     table_num += 1
     Story.append(
@@ -1530,7 +1533,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(f"Table {table_num}. Most Active Sites.", table),
             ]
         )
@@ -1543,7 +1546,7 @@ def report_gen(data_dict, soc_med_included=False):
             [body, None],
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     sub_section += 1
     table_num += 1
     Story.append(
@@ -1559,7 +1562,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(f"Table {table_num}. Market Alerts.", table),
             ]
         )
@@ -1572,7 +1575,7 @@ def report_gen(data_dict, soc_med_included=False):
             [body, None],
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     sub_section += 1
     table_num += 1
     Story.append(
@@ -1590,7 +1593,7 @@ def report_gen(data_dict, soc_med_included=False):
                     """,
                     body,
                 ),
-                point12_spacer,
+                point12_spacer(),
                 doHeading(
                     f"Table {table_num}. Most Exploitable CVEs this Report Period.",
                     table,
@@ -1606,7 +1609,7 @@ def report_gen(data_dict, soc_med_included=False):
             [body_centered, body, None, None],  # col styles
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     sub_section += 1
     table_num += 1
     Story.append(NextPageTemplate("ContentPage"))
@@ -1615,7 +1618,7 @@ def report_gen(data_dict, soc_med_included=False):
     # *** Start Generating Methodology Page ***
     Story.append(doHeading("4. Methodology", h1))
     Story.append(horizontal_line)
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(doHeading("4.1 Background", h2))
     Story.append(
         Paragraph(
@@ -1627,7 +1630,7 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(doHeading("4.2 Process", h2))
     Story.append(
         Paragraph(
@@ -1640,10 +1643,10 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(doHeading("5. Conclusion", h1))
     Story.append(horizontal_line)
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(
         Paragraph(
             """Your organization should use the data provided in this report to correct any identified vulnerabilities,
@@ -1658,7 +1661,7 @@ def report_gen(data_dict, soc_med_included=False):
 
     Story.append(doHeading("Appendix A: Additional Information", h1))
     Story.append(horizontal_line)
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     # If there are breaches print breach descriptions
     if len(data_dict["breach_appendix"]) > 0:
         Story.append(Paragraph("Credential Breach Details: ", h2))
@@ -1677,7 +1680,7 @@ def report_gen(data_dict, soc_med_included=False):
                 [table, body],  # col styles
             )
         )
-        Story.append(point12_spacer)
+        Story.append(point12_spacer())
     # If there are verified vulns print summary info table
     if len(data_dict["verif_vulns_summary"]) > 0:
         Story.append(Paragraph("Verified Vulnerability Summaries:", h2))
@@ -1688,7 +1691,7 @@ def report_gen(data_dict, soc_med_included=False):
                 body,
             )
         )
-        Story.append(point12_spacer)
+        Story.append(point12_spacer())
         Story.append(
             doHeading(
                 "Table " + str(table_num) + ". Verified Vulnerabilities Summaries.",
@@ -1710,13 +1713,13 @@ def report_gen(data_dict, soc_med_included=False):
                 [body, None, None, body],
             )
         )
-        Story.append(point12_spacer)
+        Story.append(point12_spacer())
     Story.append(
         KeepTogether(
             [
                 doHeading("Appendix B: Frequently Asked Questions", h1),
                 horizontal_line,
-                point12_spacer,
+                point12_spacer(),
                 Paragraph(
                     """<font face="Franklin_Gothic_Medium_Regular">How are P&amp;E data and reports different from other reports I receive from CISA?</font><br/>
                     The Cybersecurity and Infrastructure Security Agency's (CISA) Cyber Hygiene Posture and Exposure (P&amp;E)
@@ -1731,7 +1734,7 @@ def report_gen(data_dict, soc_med_included=False):
             ]
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(
         Paragraph(
             """<font face="Franklin_Gothic_Medium_Regular">What should I expect in terms of P&amp;E's findings? </font><br/>
@@ -1742,7 +1745,7 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(
         Paragraph(
             """
@@ -1806,7 +1809,7 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(
         Paragraph(
             """<font face="Franklin_Gothic_Medium_Regular">How will the results be provided to me?</font><br/>
@@ -1818,7 +1821,7 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(
         Paragraph(
             """<font face="Franklin_Gothic_Medium_Regular">Do you offer ad-hoc analysis of source data?</font><br/>
@@ -1831,7 +1834,7 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(
         Paragraph(
             """<font face="Franklin_Gothic_Medium_Regular">Who do I contact if there are any issues or updates that need to be addressed for my reports?</font><br/>
@@ -1842,13 +1845,13 @@ def report_gen(data_dict, soc_med_included=False):
             body,
         )
     )
-    Story.append(point12_spacer)
+    Story.append(point12_spacer())
     Story.append(
         KeepTogether(
             [
                 doHeading("Appendix C: Acronyms", h1),
                 horizontal_line,
-                point12_spacer,
+                point12_spacer(),
                 Table(
                     [
                         ["CISA", "Cybersecurity and Infrastructure Security Agency"],

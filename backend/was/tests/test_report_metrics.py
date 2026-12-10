@@ -47,11 +47,49 @@ class ReportMetricsTests(unittest.TestCase):
         self.assertEqual(metrics.risk_color, "CB0000")
         self.assertEqual(metrics.sensitive_color, "c41230")
 
-    def test_calculate_severity_totals_sums_summary_rows(self) -> None:
-        """Sum each severity level across all web application summaries."""
+    def test_report_card_preserves_risk_labels_and_supplies_hex_colors(self) -> None:
+        """Keep the Qualys label and give XeLaTeX a valid color for each risk."""
+        report = FIXTURE_PATH.read_text()
+        for label, color in (
+            ("High", "CB0000"),
+            ("Medium", "FFC702"),
+            ("Low", "32CB00"),
+            ("None", "595959"),
+            ("Unrecognized", "595959"),
+        ):
+            with self.subTest(label=label):
+                metrics = report_metrics.calculate_summary_metrics(
+                    report.replace("<SECURITY_RISK>High", f"<SECURITY_RISK>{label}")
+                )
+                self.assertEqual(metrics.security_risk, label)
+                self.assertEqual(metrics.risk_color, color)
+
+    def test_severity_totals_count_open_findings_instead_of_summary_rows(self) -> None:
+        """Exclude fixed findings and ignore conflicting Qualys summary rows."""
         totals = report_metrics.calculate_severity_totals(FIXTURE_PATH.read_bytes())
 
-        self.assertEqual(totals, ("6", "6", "6", "6", "6"))
+        self.assertEqual(totals, ("0", "2", "0", "0", "1"))
+
+    def test_open_finding_severity_must_be_between_one_and_five(self) -> None:
+        """Reject invalid levels before they can disappear from the histogram."""
+        report = FIXTURE_PATH.read_text()
+        for value in ("0", "6", "High"):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                ValueError, "invalid severity"
+            ):
+                report_metrics.calculate_severity_totals(
+                    report.replace(
+                        "<SEVERITY>5</SEVERITY>", f"<SEVERITY>{value}</SEVERITY>"
+                    )
+                )
+
+    def test_flat_severity_rows_require_verified_ownership(self) -> None:
+        """Prevent callers without a Qualys client from emitting misleading zero rows."""
+        report = "<RESULTS><VULNERABILITY_LIST><VULNERABILITY/></VULNERABILITY_LIST></RESULTS>"
+        with self.assertRaisesRegex(ValueError, "verified application ownership"):
+            report_metrics.calculate_severity_totals(
+                f"<WAS_WEBAPP_REPORT>{report}</WAS_WEBAPP_REPORT>"
+            )
 
     def test_calculate_finding_metrics_preserves_status_counts(self) -> None:
         """Count fixed, total, new, reopened, and active findings."""
@@ -88,6 +126,22 @@ class ReportMetricsTests(unittest.TestCase):
             0,
         )
 
+    def test_display_values_and_unknown_categories_in_grouped_report(self) -> None:
+        """Count display labels independently and avoid relabeling older OWASP editions."""
+        report = FIXTURE_PATH.read_text().replace(">PATH<", ">Path Disclosure<")
+        report = report.replace(">A1<", ">A01:2025 Broken Access Control<")
+        report = report.replace(">INFO<", ">Unlisted group<")
+        report = report.replace(">A3<", ">A03<", 1)
+        report = report.replace(">A3<", ">A03:2021 Injection<")
+        metrics = report_metrics.calculate_finding_metrics(report, CURRENT_TIME)
+
+        self.assertEqual(metrics.group_counts["Path Disclosure"], 1)
+        self.assertEqual(metrics.group_counts["SQL Injection"], 1)
+        self.assertEqual(sum(metrics.group_counts.values()), 2)
+        self.assertEqual(metrics.owasp_counts["Broken Access Control"], 1)
+        self.assertEqual(metrics.owasp_counts["Software Supply Chain Failures"], 1)
+        self.assertEqual(sum(metrics.owasp_counts.values()), 2)
+
     def test_calculate_finding_metrics_preserves_cumulative_months(self) -> None:
         """Count findings cumulatively using legacy monthly comparisons."""
         metrics = report_metrics.calculate_finding_metrics(
@@ -101,6 +155,16 @@ class ReportMetricsTests(unittest.TestCase):
         self.assertEqual(metrics.vulnerabilities_monthly["July 2026"], 2)
         self.assertEqual(metrics.vulnerabilities_monthly["June 2026"], 1)
         self.assertEqual(metrics.vulnerabilities_monthly["May 2026"], 0)
+
+    def test_monthly_counts_compare_offset_at_utc_cutoff(self) -> None:
+        """Include a detection at the July cutoff and exclude one minute later."""
+        cutoff = datetime(2026, 8, 1, tzinfo=timezone.utc)
+        counts = report_metrics.initialize_monthly_counts(cutoff)
+        for value in ("30 Jun 2026 06:00PM CST-0600", "01 Jul 2026 12:01AM UTC"):
+            report_metrics.increment_monthly_counts(counts, value, cutoff)
+
+        self.assertEqual(counts["July 2026"], 1)
+        self.assertEqual(counts["August 2026"], 2)
 
     def test_fixed_percentage_handles_empty_report(self) -> None:
         """Return zero when the report contains no findings."""

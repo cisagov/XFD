@@ -21,6 +21,24 @@ FIXTURE_PATH = Path(__file__).parent / "fixtures" / "was_report_sample.xml"
 class ReportTransformerTests(unittest.TestCase):
     """Validate legacy-compatible CSV transformation behavior."""
 
+    def test_finding_age_uses_the_same_instant_across_formats(self) -> None:
+        """Count one full UTC day across a month boundary in each supported format."""
+        clock = datetime(2026, 8, 1, 23, 30, tzinfo=timezone.utc)
+        for timestamp in (
+            "31 Jul 2026 11:30PM UTC",
+            "31 Jul 2026 11:30PM GMT+0000",
+            "01 Aug 2026 05:00AM GMT+0530",
+            "31 Jul 2026 05:30PM CST-0600",
+        ):
+            with self.subTest(timestamp=timestamp):
+                age = report_transformer.finding_age_days(timestamp, clock)
+                self.assertEqual(age, 1)
+
+    def test_invalid_qualys_offset_is_rejected(self) -> None:
+        """Reject an invalid numeric offset instead of treating it as UTC."""
+        with self.assertRaises(ValueError):
+            report_transformer.parse_finding_datetime("31 Jul 2026 05:30PM GMT+2460")
+
     def test_transform_report_creates_expected_artifacts(self) -> None:
         """Create both CSV files and preserve graph input values."""
         with tempfile.TemporaryDirectory() as directory:
@@ -51,6 +69,27 @@ class ReportTransformerTests(unittest.TestCase):
         self.assertIn('vuln-1,"Test, Vulnerability",1001,4', vulnerability_text)
         self.assertNotIn("vuln-fixed", vulnerability_text)
         self.assertIn('"Example, Application"', information_text)
+
+    def test_histogram_includes_only_open_findings(self) -> None:
+        """Keep other nonfixed records in Attachment 1 while plotting only open statuses."""
+        report = (
+            FIXTURE_PATH.read_text()
+            .replace(">ACTIVE<", "> Reopened <")
+            .replace(">FIXED<", ">IGNORED<")
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory)
+            result = report_transformer.transform_report_to_csv(
+                report,
+                "CUSTOMER",
+                assets,
+                datetime(2026, 8, 27, 13, 0, tzinfo=timezone.utc),
+            )
+            with (assets / result.vulnerability_filename).open(newline="") as source:
+                rows = list(csv.DictReader(source))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(result.severities, ["4"])
+        self.assertEqual(result.ages, [26])
 
     def test_transform_report_preserves_payload_formatting(self) -> None:
         """Preserve request quoting and decoded byte-string response output."""
