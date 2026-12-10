@@ -2,11 +2,12 @@
 
 # Standard Python Libraries
 import argparse
+from contextlib import closing
 import logging
 import sys
-from contextlib import closing
 from typing import Sequence, Union
 
+# Third-Party Libraries
 # First-Party Libraries
 from was_reports.commands.batch_runner import run_recent_scan_reports
 from was_reports.data.qualys_reconciliation import (
@@ -194,8 +195,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             LOGGER.error("%s", message)
         if claimed_pairs:
             claimed_ids = ", ".join(
-                str(candidate.report_run_id)
-                for candidate, _ in claimed_pairs
+                str(candidate.report_run_id) for candidate, _ in claimed_pairs
             )
             message = (
                 "Runs {} were already reset to running and will time out if not "

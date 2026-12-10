@@ -16,7 +16,12 @@ from was_reports.data.daily_report_tracker import (
     is_legacy_sent_note,
     lock_tracker_tag,
 )
-from was_reports.data.report_runs import EMAIL_PENDING, RUNNING, ReportRun, qualys_report_columns
+from was_reports.data.report_runs import (
+    EMAIL_PENDING,
+    RUNNING,
+    ReportRun,
+    qualys_report_columns,
+)
 
 REPLACEMENT_REQUESTED = "REPLACEMENT_REQUESTED"
 
@@ -218,8 +223,7 @@ def _read_reconciled_state(
     reconciliation — the generator will create it from scratch on re-run.
     """
     lock_clause = " FOR UPDATE OF tracker, runs, owner" if lock else ""
-    query = (
-        """
+    select_base = """
         SELECT
             tracker.id,
             tracker.tag,
@@ -267,16 +271,13 @@ def _read_reconciled_state(
                          AND active.stakeholder_tag = owner.tag))
           )
         """
-        + lock_clause
-    )
+    query = select_base + lock_clause  # nosec B608
     with conn.cursor() as cursor:
         cursor.execute(query, (run_id,))
         return cursor.fetchone()
 
 
-def check_reconciled_run_state(
-    conn: connection, run_id: int
-) -> ReconciledRunCheck:
+def check_reconciled_run_state(conn: connection, run_id: int) -> ReconciledRunCheck:
     """Preview whether a reconciled run is eligible for re-generation.
 
     Returns an eligibility check without acquiring any write locks. A run is
@@ -448,8 +449,7 @@ def _read_failed_creation_state(
     no matching Qualys report exists.
     """
     lock_clause = " FOR UPDATE OF tracker, runs, owner" if lock else ""
-    query = (
-        """
+    failed_creation_base = """
         SELECT
             tracker.id,
             tracker.tag,
@@ -497,8 +497,7 @@ def _read_failed_creation_state(
                          AND active.stakeholder_tag = owner.tag))
           )
         """
-        + lock_clause
-    )
+    query = failed_creation_base + lock_clause  # nosec B608
     with conn.cursor() as cursor:
         cursor.execute(query, (run_id,))
         return cursor.fetchone()
