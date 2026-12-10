@@ -2,15 +2,21 @@
 
 # Standard Python Libraries
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from typing import Any, cast
+from uuid import uuid4
 
 # Third-Party Libraries
 from psycopg2 import sql
 from psycopg2.extensions import connection
 
 # First-Party Libraries
-from was_reports.data.daily_report_tracker import is_legacy_sent_note, lock_tracker_tag
-from was_reports.data.report_runs import qualys_report_columns
+from was_reports.data.daily_report_tracker import (
+    TrackerReportCandidate,
+    is_legacy_sent_note,
+    lock_tracker_tag,
+)
+from was_reports.data.report_runs import EMAIL_PENDING, RUNNING, ReportRun, qualys_report_columns
 
 REPLACEMENT_REQUESTED = "REPLACEMENT_REQUESTED"
 
@@ -172,3 +178,233 @@ def attach_report_id(
                 ),
                 (report_id, state.report_run_id),
             )
+
+
+@dataclass(frozen=True)
+class ReconciledRunCheck:
+    """Eligibility result for one reconciled run awaiting re-generation."""
+
+    run_id: int
+    tracker_id: int | None
+    tag: str | None
+    eligible: bool
+    reason: str
+
+
+def _read_reconciled_state(
+    conn: connection, run_id: int, *, lock: bool
+) -> tuple[object, ...] | None:
+    """Read an eligible reconciled run, optionally locking for atomic reset.
+
+    Returns a row containing tracker_id, tag, governing_tag, data_pull_date,
+    schedule_id, assignee_id, template, tag_id, organization_name, and
+    report_scan_notes, or None if no eligible run matches the reconciled
+    preconditions.
+
+    A run is eligible only when both Qualys artifact IDs are attached
+    (confirming both artifacts were reconciled), the run is failed with an
+    uncertain-creation error marker, and the tracker is active and unsent.
+    """
+    lock_clause = " FOR UPDATE OF tracker, runs, owner" if lock else ""
+    query = (
+        """
+        SELECT
+            tracker.id,
+            tracker.tag,
+            runs.stakeholder_tag,
+            COALESCE(tracker.data_pull_date, tracker.scan_start_date, CURRENT_DATE),
+            tracker.schedule_id,
+            tracker.assignee_id,
+            tracker.template,
+            COALESCE(tracker.tag_id, exact_target.qualys_tag_id),
+            owner.customer_name,
+            tracker.report_scan_notes
+        FROM was_report_runs AS runs
+        JOIN was_daily_report_tracker AS tracker ON tracker.id = runs.source_tracker_id
+        JOIN was_stakeholders AS owner ON owner.tag = runs.stakeholder_tag
+        LEFT JOIN was_stakeholders AS exact_target ON exact_target.tag = tracker.tag
+        WHERE runs.id = %s
+          AND runs.delivery_purpose = 'customer'
+          AND runs.status = 'failed'
+          AND runs.completed_at IS NOT NULL
+          AND runs.emailed_at IS NULL
+          AND runs.email_claim_token IS NULL
+          AND COALESCE(runs.email_status, 'pending') IN ('pending', 'failed')
+          AND (POSITION('QualysReportCreationUncertainError'
+                   IN COALESCE(runs.error_message, '')) > 0
+               OR POSITION('creation outcome is uncertain'
+                   IN COALESCE(runs.error_message, '')) > 0)
+          AND runs.qualys_detail_report_id IS NOT NULL
+          AND runs.qualys_xml_report_id IS NOT NULL
+          AND runs.source_tracker_id IS NOT NULL
+          AND tracker.report_sent_date IS NULL
+          AND BTRIM(COALESCE(tracker.tag, '')) <> ''
+          AND COALESCE(tracker.template, '') <> 'Deactivated'
+          AND COALESCE(tracker.scan_execution_key, '') NOT LIKE 'legacy-import:%%'
+          AND owner.retired IS NOT TRUE
+          AND exact_target.retired IS NOT TRUE
+          AND NOT EXISTS (
+              SELECT 1 FROM was_report_runs AS active
+              LEFT JOIN was_daily_report_tracker AS active_tracker
+                ON active_tracker.id = active.source_tracker_id
+              WHERE (active.status = 'running' OR active.email_status = 'sending')
+                AND (active_tracker.tag = tracker.tag
+                     OR (active.source_tracker_id IS NULL
+                         AND active.stakeholder_tag = owner.tag))
+          )
+        """
+        + lock_clause
+    )
+    with conn.cursor() as cursor:
+        cursor.execute(query, (run_id,))
+        return cursor.fetchone()
+
+
+def check_reconciled_run_state(
+    conn: connection, run_id: int
+) -> ReconciledRunCheck:
+    """Preview whether a reconciled run is eligible for re-generation.
+
+    Returns an eligibility check without acquiring any write locks. A run is
+    eligible only when both Qualys artifact IDs are attached and the
+    uncertain-creation marker remains present on the run record. Use this
+    before applying to verify each run ID from a reconcile preview.
+    """
+    with conn:
+        row = _read_reconciled_state(conn, run_id, lock=False)
+    if row is None:
+        return ReconciledRunCheck(
+            run_id=run_id,
+            tracker_id=None,
+            tag=None,
+            eligible=False,
+            reason=(
+                "No eligible run found. Confirm both artifacts were reconciled "
+                "with attach-only apply, the run remains failed and unemailed, "
+                "and the linked tracker row is active and unsent."
+            ),
+        )
+    return ReconciledRunCheck(
+        run_id=run_id,
+        tracker_id=int(cast(Any, row[0])),
+        tag=str(row[1]),
+        eligible=True,
+        reason="eligible",
+    )
+
+
+def claim_reconciled_run_reset(
+    conn: connection, run_id: int
+) -> tuple[TrackerReportCandidate, ReportRun] | None:
+    """Atomically reset one reconciled run to running and clear its failure state.
+
+    Acquires tag locks, re-validates eligibility under the lock, resets the
+    run row to running with a new generation token, and clears the
+    uncertain-creation failure note from the linked tracker row. Returns the
+    candidate info and claimed run on success, or None if state changed since
+    the preview and the run was not reclaimed.
+
+    Both Qualys artifact IDs must be attached before this function is called.
+    The uncertain-creation marker is the confirmation that this run went through
+    reconciliation. After a successful claim, generation will find the existing
+    Qualys report IDs and proceed directly to polling and download.
+    """
+    generation_token = str(uuid4())
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT tracker.tag, runs.stakeholder_tag
+                FROM was_report_runs AS runs
+                JOIN was_daily_report_tracker AS tracker
+                  ON tracker.id = runs.source_tracker_id
+                WHERE runs.id = %s
+                """,
+                (run_id,),
+            )
+            identity = cursor.fetchone()
+        if identity is None or identity[0] is None or identity[1] is None:
+            conn.rollback()
+            return None
+        target_tag = str(identity[0])
+        governing_tag = str(identity[1])
+        for lock_tag in sorted({target_tag, governing_tag}):
+            lock_tracker_tag(conn, lock_tag)
+        row = _read_reconciled_state(conn, run_id, lock=True)
+        if row is None:
+            conn.rollback()
+            return None
+        tracker_id = int(cast(Any, row[0]))
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE was_report_runs
+                SET status = %s,
+                    generation_token = %s,
+                    email_claim_token = NULL,
+                    output_path = NULL,
+                    artifact_type = NULL,
+                    completed_at = NULL,
+                    error_message = NULL,
+                    email_error = NULL,
+                    email_status = %s,
+                    email_claimed_at = NULL,
+                    updated_at = NOW()
+                WHERE id = %s
+                  AND status = 'failed'
+                  AND delivery_purpose = 'customer'
+                  AND (POSITION('QualysReportCreationUncertainError'
+                           IN COALESCE(error_message, '')) > 0
+                       OR POSITION('creation outcome is uncertain'
+                           IN COALESCE(error_message, '')) > 0)
+                  AND qualys_detail_report_id IS NOT NULL
+                  AND qualys_xml_report_id IS NOT NULL
+                RETURNING id, stakeholder_tag, status
+                """,
+                (RUNNING, generation_token, EMAIL_PENDING, run_id),
+            )
+            if cursor.fetchone() is None:
+                conn.rollback()
+                return None
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE was_daily_report_tracker
+                SET report_scan_notes = NULL,
+                    updated_at = NOW()
+                WHERE id = %s
+                  AND (POSITION('QualysReportCreationUncertainError'
+                           IN COALESCE(report_scan_notes, '')) > 0
+                       OR POSITION('creation outcome is uncertain'
+                           IN COALESCE(report_scan_notes, '')) > 0)
+                RETURNING id
+                """,
+                (tracker_id,),
+            )
+            if cursor.fetchone() is None:
+                conn.rollback()
+                return None
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    candidate = TrackerReportCandidate(
+        id=tracker_id,
+        tag=str(row[1]),
+        data_pull_date=cast(date, row[3]),
+        schedule_id=int(cast(Any, row[4])) if row[4] is not None else None,
+        assignee_id=int(cast(Any, row[5])) if row[5] is not None else None,
+        template=str(row[6]) if row[6] is not None else None,
+        tag_id=int(cast(Any, row[7])) if row[7] is not None else None,
+        organization_name=str(row[8]) if row[8] is not None else "",
+        report_run_id=run_id,
+        report_run_status=RUNNING,
+        governing_stakeholder_tag=governing_tag,
+    )
+    report_run = ReportRun(
+        id=run_id,
+        stakeholder_tag=governing_tag,
+        status=RUNNING,
+        generation_token=generation_token,
+    )
+    return candidate, report_run

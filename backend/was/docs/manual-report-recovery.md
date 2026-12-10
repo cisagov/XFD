@@ -142,14 +142,44 @@ consumes replacement authorization before the request, so another invocation
 cannot submit a second replacement.
 If a match never appears, preserve the run ID and Qualys evidence for escalation.
 
-Successful reconciliation ends with the Qualys ID attached. Generation, upload, and
-email are separate operator actions. For an intended customer delivery, check
-that the linked tracker row is the oldest eligible manual row for its exact
-target tag before running `make manual-report TAG="CUSTOMER_TAG"`. That target
-selects by tag, processes one row, and sends to the configured customer
-recipients. For a run originally intended for test recipients, preserve the
-approved recipient override when resuming generation. The `manual-report`
-Make target does not pass `TEST_RECIPIENTS` to the worker.
+Successful reconciliation ends with the Qualys ID attached. Generation, upload,
+and email are separate operator actions.
+
+## Resume reports after reconciliation
+
+Once both the detail and XML artifacts are reconciled with `APPLY=1` for the
+same run, use `resume-reconciled-reports` to atomically reset the run and drive
+end-to-end generation and delivery.
+
+Preview the eligible runs before applying. Replace `101,102` with the affected
+run IDs from the reconcile preview output.
+
+```bash
+make resume-reconciled-reports REPORT_RUN_IDS="101,102"
+```
+
+Preview prints each run's eligibility status, tracker ID, and tag. A run is
+blocked if either Qualys ID is still missing, the run is no longer failed, the
+tracker is already sent, or another run is active for the same tag. Confirm
+every result before applying.
+
+```bash
+make resume-reconciled-reports REPORT_RUN_IDS="101,102" APPLY=1 RESUME_CONFIRM=RESUME
+```
+
+Apply atomically resets each eligible run, then drives report generation,
+S3 archival, and customer email delivery in a single pass. The run is reset to
+running with a new generation lease. Generation finds the existing Qualys report
+IDs from the reconciliation step and proceeds directly to polling and download
+without re-creating the report.
+
+If any run's state changes between preview and apply, the command stops before
+any reset and exits with a nonzero status. Preview again to confirm current
+state before retrying.
+
+A successful apply prints a summary of candidates selected, reports generated,
+emails sent, and failures. Check the logs under `local-output/logs/` to review
+the structured output for each run.
 
 ## Unsupported recovery paths
 

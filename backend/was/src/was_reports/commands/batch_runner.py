@@ -28,7 +28,10 @@ from was_reports.commands.batch_progress import (
     summarize_candidates,
 )
 from was_reports.commands.update_tracker_cli import run_update_tracker
-from was_reports.data.daily_report_tracker import list_ready_report_candidates_from_db
+from was_reports.data.daily_report_tracker import (
+    TrackerReportCandidate,
+    list_ready_report_candidates_from_db,
+)
 from was_reports.data.manual_recovery import claim_manual_report_recovery_by_id
 from was_reports.data.report_runs import (
     ActiveReportOperationError,
@@ -458,53 +461,67 @@ def run_recent_scan_reports(
     days_back: int | None = None,
     analyst_batch_id: str | None = None,
     recovery_causes: dict[int, str] | None = None,
+    pre_claimed_candidates: list[tuple[TrackerReportCandidate, ReportRun]] | None = None,
 ) -> BatchExecutionSummary:
-    """Generate and deliver reports for recent tracker rows with delivery gaps."""
-    tracker_scope = capacity_tracker_ids()
-    candidates = list_ready_report_candidates_from_db(
-        stakeholder_tag=stakeholder_tag,
-        limit=limit,
-        include_manual=include_manual,
-        worker_count=worker_count,
-        worker_index=worker_index,
-        days_back=days_back,
-    )
-    if tracker_scope is not None:
-        candidates = [
-            candidate for candidate in candidates if candidate.id in tracker_scope
-        ]
-    if recovery_causes is not None:
-        requested_ids = frozenset(recovery_causes)
-        candidates = [
-            candidate for candidate in candidates if candidate.id in requested_ids
-        ]
-        selected_ids = frozenset(candidate.id for candidate in candidates)
-        if selected_ids != requested_ids:
-            missing_ids = sorted(requested_ids - selected_ids)
-            raise ValueError(
-                "Recovery tracker rows are no longer selectable: {}.".format(
-                    ", ".join(str(tracker_id) for tracker_id in missing_ids)
-                )
-            )
-    capacity_continuation = (
-        tracker_scope is not None and os.environ.get("WAS_CAPACITY_CONTINUATION") == "1"
-    )
-    if capacity_continuation:
-        candidate_ids = {candidate.id for candidate in candidates}
-        manual_candidates = list_ready_report_candidates_from_db(
+    """Generate and deliver reports for recent tracker rows with delivery gaps.
+
+    When pre_claimed_candidates is provided the selection and claim phases are
+    bypassed entirely. Each (TrackerReportCandidate, ReportRun) pair must
+    already be claimed to running state by the caller. Use this path for runs
+    that were reset by claim_reconciled_run_reset after Qualys reconciliation.
+    """
+    pre_claimed_map: dict[int, ReportRun] = {}
+    capacity_continuation = False
+    if pre_claimed_candidates is not None:
+        candidates = [candidate for candidate, _ in pre_claimed_candidates]
+        pre_claimed_map = {candidate.id: run for candidate, run in pre_claimed_candidates}
+    else:
+        tracker_scope = capacity_tracker_ids()
+        candidates = list_ready_report_candidates_from_db(
             stakeholder_tag=stakeholder_tag,
-            include_manual=True,
+            limit=limit,
+            include_manual=include_manual,
             worker_count=worker_count,
             worker_index=worker_index,
             days_back=days_back,
         )
-        candidates.extend(
-            candidate
-            for candidate in manual_candidates
-            if candidate.id in tracker_scope
-            and candidate.id not in candidate_ids
-            and candidate.report_run_status == "failed"
+        if tracker_scope is not None:
+            candidates = [
+                candidate for candidate in candidates if candidate.id in tracker_scope
+            ]
+        if recovery_causes is not None:
+            requested_ids = frozenset(recovery_causes)
+            candidates = [
+                candidate for candidate in candidates if candidate.id in requested_ids
+            ]
+            selected_ids = frozenset(candidate.id for candidate in candidates)
+            if selected_ids != requested_ids:
+                missing_ids = sorted(requested_ids - selected_ids)
+                raise ValueError(
+                    "Recovery tracker rows are no longer selectable: {}.".format(
+                        ", ".join(str(tracker_id) for tracker_id in missing_ids)
+                    )
+                )
+        capacity_continuation = (
+            tracker_scope is not None
+            and os.environ.get("WAS_CAPACITY_CONTINUATION") == "1"
         )
+        if capacity_continuation:
+            candidate_ids = {candidate.id for candidate in candidates}
+            manual_candidates = list_ready_report_candidates_from_db(
+                stakeholder_tag=stakeholder_tag,
+                include_manual=True,
+                worker_count=worker_count,
+                worker_index=worker_index,
+                days_back=days_back,
+            )
+            candidates.extend(
+                candidate
+                for candidate in manual_candidates
+                if candidate.id in tracker_scope
+                and candidate.id not in candidate_ids
+                and candidate.report_run_status == "failed"
+            )
     log_preflight_summary(
         LOGGER,
         summarize_candidates(candidates),
@@ -601,7 +618,9 @@ def run_recent_scan_reports(
                         if not continue_on_error:
                             raise
                     continue
-                if recovery_causes is not None:
+                if candidate.id in pre_claimed_map:
+                    report_run = pre_claimed_map[candidate.id]
+                elif recovery_causes is not None:
                     report_run = claim_manual_report_recovery_by_id(
                         candidate.id,
                         recovery_causes[candidate.id],

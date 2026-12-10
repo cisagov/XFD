@@ -35,6 +35,7 @@ RECONCILIATION_CONFIRM ?=
 USE_STORED_CUSTOMER_RECIPIENTS ?= 0
 MISSING_REPORT_RUN_IDS ?=
 REPLACEMENT_CONFIRM ?=
+RESUME_CONFIRM ?=
 RECOVERY_SEND_EMAIL ?= 0
 RECOVERY_SEND_FINAL_SUMMARY ?= 0
 LOG_BATCH_ID ?=
@@ -421,6 +422,7 @@ reconcile-qualys-report: export REPLACEMENT_CONFIRM := $(REPLACEMENT_CONFIRM)
 reconcile-qualys-report:
 	@test -n "$${REPORT_RUN_ID}" || { echo 'REPORT_RUN_ID is required.' >&2; exit 2; }
 	@case "$${ARTIFACT}" in detail|xml) ;; *) echo 'ARTIFACT must be detail or xml.' >&2; exit 2 ;; esac
+	mkdir -p $(OUTPUT_DIR)
 	@set -- --report-run-id "$${REPORT_RUN_ID}" --artifact "$${ARTIFACT}"; \
 	case "$${APPLY}" in \
 	  0) ;; 1) set -- "$$@" --apply ;; \
@@ -433,7 +435,24 @@ reconcile-qualys-report:
 	  *) echo 'REPLACEMENT_CONFIRM must be empty or REPLACE.' >&2; exit 2 ;; \
 	esac; \
 	docker run --rm $(DOCKER_HOST_USER) --env-file "$${ENV_FILE}" \
+	  -v "$(OUTPUT_DIR):/output" \
 	  --entrypoint python "$${IMAGE}" -m was_reports.commands.reconcile_qualys_report "$$@"
+
+.PHONY: resume-reconciled-reports
+resume-reconciled-reports: export RESUME_CONFIRM := $(RESUME_CONFIRM)
+resume-reconciled-reports:
+	@test -n "$${REPORT_RUN_IDS}" || { echo 'REPORT_RUN_IDS is required.' >&2; exit 2; }
+	mkdir -p $(OUTPUT_DIR)
+	@set -- --run-ids "$${REPORT_RUN_IDS}"; \
+	case "$${APPLY}" in \
+	  0) ;; \
+	  1) test "$${RESUME_CONFIRM}" = RESUME || { echo 'APPLY=1 requires RESUME_CONFIRM=RESUME.' >&2; exit 2; }; \
+	     set -- "$$@" --apply --confirm RESUME --send-email ;; \
+	  *) echo 'APPLY must be 0 or 1.' >&2; exit 2 ;; \
+	esac; \
+	docker run --rm $(DOCKER_HOST_USER) --env-file "$${ENV_FILE}" \
+	  -v "$(OUTPUT_DIR):/output" \
+	  --entrypoint python "$${IMAGE}" -m was_reports.commands.resume_reconciled_reports "$$@"
 
 .PHONY: on-demand-report
 

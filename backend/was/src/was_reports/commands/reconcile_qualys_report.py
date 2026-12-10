@@ -162,6 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ),
             )
     except (ValueError, report_data.QualysReportCreationUncertainError) as error:
+        LOGGER.warning("%s", error)
         print(str(error), file=sys.stderr)
         return 2
     except (
@@ -172,11 +173,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         RuntimeError,
         OSError,
     ) as error:
-        print(
-            f"Reconciliation stopped ({exception_details(error)}). Preview again before applying.",
-            file=sys.stderr,
+        message = "Reconciliation stopped ({}). Preview again before applying.".format(
+            exception_details(error)
         )
+        LOGGER.error("%s", message)
+        print(message, file=sys.stderr)
         return 1
+    LOGGER.info("%s", result)
     print(result)
     return 0
 
