@@ -35,6 +35,7 @@ RECONCILIATION_CONFIRM ?=
 USE_STORED_CUSTOMER_RECIPIENTS ?= 0
 MISSING_REPORT_RUN_IDS ?=
 REPLACEMENT_CONFIRM ?=
+FORCE_REPLACE ?=
 RESUME_CONFIRM ?=
 RECOVERY_SEND_EMAIL ?= 0
 RECOVERY_SEND_FINAL_SUMMARY ?= 0
@@ -419,6 +420,7 @@ reconcile-email-delivery:
 .PHONY: reconcile-qualys-report
 reconcile-qualys-report: export ARTIFACT := $(ARTIFACT)
 reconcile-qualys-report: export REPLACEMENT_CONFIRM := $(REPLACEMENT_CONFIRM)
+reconcile-qualys-report: export FORCE_REPLACE := $(FORCE_REPLACE)
 reconcile-qualys-report:
 	@test -n "$${REPORT_RUN_ID}" || { echo 'REPORT_RUN_ID is required.' >&2; exit 2; }
 	@case "$${ARTIFACT}" in detail|xml) ;; *) echo 'ARTIFACT must be detail or xml.' >&2; exit 2 ;; esac
@@ -433,6 +435,12 @@ reconcile-qualys-report:
 	  REPLACE) test "$${APPLY}" = 1 || { echo 'Replacement requires APPLY=1.' >&2; exit 2; }; \
 	    set -- "$$@" --replace ;; \
 	  *) echo 'REPLACEMENT_CONFIRM must be empty or REPLACE.' >&2; exit 2 ;; \
+	esac; \
+	case "$${FORCE_REPLACE}" in \
+	  '') ;; \
+	  1) test "$${REPLACEMENT_CONFIRM}" = 'REPLACE' || { echo 'FORCE_REPLACE=1 requires REPLACEMENT_CONFIRM=REPLACE.' >&2; exit 2; }; \
+	     set -- "$$@" --force-replace ;; \
+	  *) echo 'FORCE_REPLACE must be empty or 1.' >&2; exit 2 ;; \
 	esac; \
 	docker run --rm $(DOCKER_HOST_USER) --env-file "$${ENV_FILE}" \
 	  -v "$(OUTPUT_DIR):/output" \

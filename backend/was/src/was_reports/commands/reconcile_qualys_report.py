@@ -58,13 +58,21 @@ def reconcile(
     *,
     apply: bool = False,
     replace: bool = False,
+    force_replace: bool = False,
     resource_root: Path = Path("/WAS_REPORT_RESOURCES"),
 ) -> str:
     """Inspect one failed artifact and optionally attach an ID or submit one replacement.
 
     A successful database claim commits before the create POST. An interruption
     leaves that claim consumed and a subsequent search can recover the remote ID.
+
+    When the Qualys search API returns an incomplete inventory, the standard path
+    blocks to prevent attaching the wrong ID. If the operator has visually confirmed
+    in the Qualys UI that no matching report exists, force_replace bypasses the
+    completeness requirement and proceeds directly to replacement.
     """
+    if force_replace and not replace:
+        raise ValueError("--force-replace requires --replace.")
     if replace and not apply:
         raise ValueError("Replacement confirmation requires --apply.")
     if artifact_label not in ("detail", "xml") or report_run_id < 1:
@@ -76,13 +84,18 @@ def reconcile(
     report_format = "PDF" if artifact_label == "detail" else "XML"
     label = f"Run {report_run_id}, tracker {state.tracker_id}, {name} ({report_format})"
     matches = report_data.search_reports(
-        client, name, report_format, require_complete=True
+        client, name, report_format, require_complete=not force_replace
     )
     if len(matches) > 1:
         raise ValueError(
             f"{label} has {len(matches)} exact matches. Review them in Qualys."
         )
     if matches:
+        if force_replace:
+            raise ValueError(
+                f"{label} has a match (ID {matches[0].report_id}) even under relaxed search. "
+                f"Remove --force-replace and use --apply to attach it."
+            )
         report_id = matches[0].report_id
         if not report_id.isascii() or not report_id.isdecimal() or len(report_id) > 64:
             raise ValueError("The matched Qualys report has an invalid ID.")
@@ -105,7 +118,7 @@ def reconcile(
             raise ValueError(
                 f"{label} has zero matches. A replacement requires --replace."
             )
-        if datetime.now(timezone.utc) < eligible_at:
+        if not force_replace and datetime.now(timezone.utc) < eligible_at:
             raise ValueError(
                 f"{label} is too recent for replacement. Eligible from {eligible_at.isoformat()}."
             )
@@ -143,9 +156,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Authorize one replacement if the search is empty.",
     )
+    parser.add_argument(
+        "--force-replace",
+        action="store_true",
+        help=(
+            "Bypass the Qualys inventory completeness check. Use only when the "
+            "search API returns an incomplete inventory and the operator has "
+            "visually confirmed in the Qualys UI that no matching report exists. "
+            "Requires --replace."
+        ),
+    )
     arguments = parser.parse_args(argv)
     if arguments.report_run_id < 1 or (arguments.replace and not arguments.apply):
         parser.error("Use a positive run ID. --replace requires --apply.")
+    if arguments.force_replace and not arguments.replace:
+        parser.error("--force-replace requires --replace.")
     configure_logging()
     try:
         client = create_qualys_client(load_qualys_credentials_from_environment())
@@ -157,6 +182,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 arguments.artifact,
                 apply=arguments.apply,
                 replace=arguments.replace,
+                force_replace=arguments.force_replace,
                 resource_root=Path(
                     getenv("WAS_RESOURCE_ROOT") or "/WAS_REPORT_RESOURCES"
                 ),
