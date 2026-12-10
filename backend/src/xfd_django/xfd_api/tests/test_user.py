@@ -2,6 +2,7 @@
 
 # Standard Python Libraries
 from datetime import datetime
+import json
 import logging
 import os
 import secrets
@@ -1478,6 +1479,46 @@ def test_get_users_v2_empty_results():
 
     assert response.status_code == 200
     assert response.json() == []
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_get_users_v2_middleware_logs_diagnostics(caplog):
+    """Test that the middleware end_log includes queryParams, resultCount, and userType."""
+    regional_admin = User.objects.create(
+        first_name="Admin",
+        last_name="Regional",
+        email="{}@example.com".format(secrets.token_hex(4)),
+        user_type=UserType.REGIONAL_ADMIN,
+        state="CA",
+        region_id="R1",
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+    )
+
+    requests_logger = logging.getLogger("xfd.fastapi.requests")
+    requests_logger.addHandler(caplog.handler)
+    caplog.set_level(logging.INFO, logger="xfd.fastapi.requests")
+
+    response = client.get(
+        "/v2/users?invite_pending=true",
+        headers={"Authorization": "Bearer {}".format(create_jwt_token(regional_admin))},
+    )
+
+    requests_logger.removeHandler(caplog.handler)
+
+    assert response.status_code == 200
+
+    end_logs = [
+        json.loads(r.message)
+        for r in caplog.records
+        if "fastapi.requests" in r.name and r.message.startswith("{")
+    ]
+    completed = [log for log in end_logs if log.get("status_code") == 200]
+    assert len(completed) >= 1
+    log_entry = completed[0]
+    assert log_entry["queryParams"] == {"invite_pending": "true"}
+    assert isinstance(log_entry["resultCount"], int)
+    assert log_entry["userType"] is not None
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
