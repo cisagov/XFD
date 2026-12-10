@@ -127,7 +127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     if not arguments.apply:
-        message = "Preview only. Re-run with --apply --confirm {} --send-email.".format(
+        message = "Preview only. Re-run with APPLY=1 RESUME_CONFIRM={}.".format(
             CONFIRMATION
         )
         print(message)
