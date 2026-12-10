@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
-from typing import Any, List
+from typing import Any, Dict, List, Optional
 import uuid
 
 # Third-Party Libraries
@@ -113,6 +113,50 @@ def get_or_create_queue(
     queue_url = response["QueueUrl"]
     LOGGER.info("Ingest queue ready | name=%s | url=%s", queue_name, queue_url)
     return sqs, queue_url
+
+
+def resolve_org_id_map(
+    orgs_raw: List[Dict[str, Any]], run_id: str, scan_label: str
+) -> Optional[Dict[str, Any]]:
+    """Look up each org by ID and return {acronym: uuid}, or None if all were skipped."""
+    # Import here to avoid circular imports at module load time
+    # Third-Party Libraries
+    from xfd_mini_dl.models import (  # pylint: disable=import-outside-toplevel
+        Organization,
+    )
+
+    org_id_map: Dict[str, Any] = {}
+    for org_entry in orgs_raw:
+        org = Organization.objects.filter(id=org_entry.get("id")).first()
+        if not org or not org.acronym:
+            LOGGER.warning(
+                "%s skipping org: not found or no acronym | run_id=%s | "
+                "org_id=%s | org_name=%s",
+                scan_label,
+                run_id,
+                org_entry.get("id"),
+                org_entry.get("name"),
+            )
+            continue
+        org_id_map[org.acronym] = org.id
+
+    if not org_id_map:
+        LOGGER.warning(
+            "%s: all orgs skipped | run_id=%s | org_count=%d",
+            scan_label,
+            run_id,
+            len(orgs_raw),
+        )
+        return None
+
+    LOGGER.info(
+        "%s orgs resolved | run_id=%s | resolved=%d | skipped=%d",
+        scan_label,
+        run_id,
+        len(org_id_map),
+        len(orgs_raw) - len(org_id_map),
+    )
+    return org_id_map
 
 
 def send_rows_message(sqs, queue_url: str, message: dict) -> int:

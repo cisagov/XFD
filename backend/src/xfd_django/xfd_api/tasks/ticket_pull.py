@@ -13,11 +13,11 @@ from xfd_api.tasks.utils.databricks_pull import (
     get_run_id,
     ingest_queue_name,
     normalize_dt,
+    resolve_org_id_map,
     send_rows_message,
 )
 from xfd_api.tasks.utils.datetime_utils import freeze_window
 from xfd_api.tasks.utils.vs_tickets import fetch_ticket_chunks_frozen_multi_org
-from xfd_mini_dl.models import Organization
 
 LOGGER = logging.getLogger(__name__)
 
@@ -56,35 +56,11 @@ def main(event):
         sorted(event.keys()),
     )
 
-    org_id_map = {}
-    for org_entry in orgs_raw:
-        org = Organization.objects.filter(id=org_entry.get("id")).first()
-        if not org or not org.acronym:
-            LOGGER.warning(
-                "Ticket pull skipping org: not found or no acronym | run_id=%s | "
-                "org_id=%s | org_name=%s",
-                run_id,
-                org_entry.get("id"),
-                org_entry.get("name"),
-            )
-            continue
-        org_id_map[org.acronym] = org.id
-
-    if not org_id_map:
-        LOGGER.warning(
-            "Ticket pull: all orgs skipped | run_id=%s | org_count=%d",
-            run_id,
-            len(orgs_raw),
-        )
+    org_id_map = resolve_org_id_map(orgs_raw, run_id, "Ticket pull")
+    if org_id_map is None:
         return
 
     org_acronyms = list(org_id_map.keys())
-    LOGGER.info(
-        "Ticket pull orgs resolved | run_id=%s | resolved=%d | skipped=%d",
-        run_id,
-        len(org_id_map),
-        len(orgs_raw) - len(org_id_map),
-    )
 
     ps_start_dt = normalize_dt(event.get("start_datetime"), "start_datetime", run_id)
     ps_end_dt = normalize_dt(event.get("end_datetime"), "end_datetime", run_id)
