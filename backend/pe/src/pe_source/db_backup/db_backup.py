@@ -17,7 +17,6 @@ from pe_reports.data.config import config
 
 BUCKET_ENV_VAR = "DB_BACKUP_BUCKET_NAME"
 BACKUP_ROOT = Path(__file__).resolve().parent
-DATE = datetime.datetime.now().strftime("%Y-%m-%d")
 LOGGER = logging.getLogger(__name__)
 
 
@@ -54,13 +53,13 @@ def run_dump_cmd(command, output_file, error_file, environment):
         )
 
 
-def create_backup_files():
+def create_backup_files(backup_folder):
     """Create PostgreSQL globals and database backup files."""
     # Determine file paths
-    backup_folder = BACKUP_ROOT / f"backups_{DATE}"
     globals_file = backup_folder / "pedb_globals.sql"
     database_file = backup_folder / "pedb_dump.sql"
-    error_file = backup_folder / "stderr.txt"
+    globals_error_file = backup_folder / "pg_dumpall_stderr.txt"
+    database_error_file = backup_folder / "pg_dump_stderr.txt"
     # Attempt to create backup files
     try:
         # Create backup folder if it doesn't exist
@@ -94,7 +93,7 @@ def create_backup_files():
                 "--no-password",
             ],
             globals_file,
-            error_file,
+            globals_error_file,
             dump_environment,
         )
         LOGGER.info("Globals dump created")
@@ -116,7 +115,7 @@ def create_backup_files():
                 "--no-password",
             ],
             database_file,
-            error_file,
+            database_error_file,
             dump_environment,
         )
         LOGGER.info("Database dump created")
@@ -158,20 +157,25 @@ def upload_backup_to_s3(file_name, datestring, bucket):
 
 def run_db_backup():
     """Create database backup files and upload them to S3."""
+    # Calculate current date and timestamp for this backup
+    now = datetime.datetime.now(datetime.timezone.utc)
+    date = now.strftime("%Y-%m-%d")
+    timestamp = now.strftime("%H-%M-%S.%f-UTC")
+    backup_prefix = f"{date}/{timestamp}"
+    backup_folder = BACKUP_ROOT / f"backups_{date}_{timestamp}"
     # Create backup files
-    if create_backup_files():
+    if create_backup_files(backup_folder):
         raise RuntimeError("Database backup failed; files will not be uploaded")
-    backup_folder = BACKUP_ROOT / f"backups_{DATE}"
-    backup_files = [
-        backup_folder / "pedb_dump.sql",
-        backup_folder / "pedb_globals.sql",
-        backup_folder / "stderr.txt",
-    ]
     # Upload each backup file to S3 bucket
     bucket_name = get_backup_bucket_name()
-    for backup_file in backup_files:
+    for filename in (
+        "pedb_dump.sql",
+        "pedb_globals.sql",
+        "pg_dumpall_stderr.txt",
+        "pg_dump_stderr.txt",
+    ):
         upload_backup_to_s3(
-            backup_file,
-            DATE,
+            backup_folder / filename,
+            backup_prefix,
             bucket_name,
         )
