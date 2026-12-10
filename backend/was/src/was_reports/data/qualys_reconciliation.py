@@ -201,9 +201,10 @@ def _read_reconciled_state(
     report_scan_notes, or None if no eligible run matches the reconciled
     preconditions.
 
-    A run is eligible only when both Qualys artifact IDs are attached
-    (confirming both artifacts were reconciled), the run is failed with an
-    uncertain-creation error marker, and the tracker is active and unsent.
+    A run is eligible when the uncertain-creation error marker is present and
+    every artifact that was attempted has been reconciled (ID attached). An
+    artifact whose status is NULL was never initiated and does not need
+    reconciliation — the generator will create it from scratch on re-run.
     """
     lock_clause = " FOR UPDATE OF tracker, runs, owner" if lock else ""
     query = (
@@ -234,8 +235,10 @@ def _read_reconciled_state(
                    IN COALESCE(runs.error_message, '')) > 0
                OR POSITION('creation outcome is uncertain'
                    IN COALESCE(runs.error_message, '')) > 0)
-          AND runs.qualys_detail_report_id IS NOT NULL
-          AND runs.qualys_xml_report_id IS NOT NULL
+          AND (runs.qualys_detail_report_id IS NOT NULL
+               OR runs.qualys_detail_report_status IS NULL)
+          AND (runs.qualys_xml_report_id IS NOT NULL
+               OR runs.qualys_xml_report_status IS NULL)
           AND runs.source_tracker_id IS NOT NULL
           AND tracker.report_sent_date IS NULL
           AND BTRIM(COALESCE(tracker.tag, '')) <> ''
@@ -266,8 +269,9 @@ def check_reconciled_run_state(
     """Preview whether a reconciled run is eligible for re-generation.
 
     Returns an eligibility check without acquiring any write locks. A run is
-    eligible only when both Qualys artifact IDs are attached and the
-    uncertain-creation marker remains present on the run record. Use this
+    eligible when the uncertain-creation marker is present and every artifact
+    that was attempted has been reconciled (ID attached). Artifacts whose
+    status is NULL were never initiated and do not block eligibility. Use this
     before applying to verify each run ID from a reconcile preview.
     """
     with conn:
@@ -279,9 +283,10 @@ def check_reconciled_run_state(
             tag=None,
             eligible=False,
             reason=(
-                "No eligible run found. Confirm both artifacts were reconciled "
-                "with attach-only apply, the run remains failed and unemailed, "
-                "and the linked tracker row is active and unsent."
+                "No eligible run found. Confirm that every artifact attempted "
+                "during the failed run was reconciled with attach-only apply, "
+                "the run remains failed and unemailed, and the linked tracker "
+                "row is active and unsent."
             ),
         )
     return ReconciledRunCheck(
@@ -304,10 +309,13 @@ def claim_reconciled_run_reset(
     candidate info and claimed run on success, or None if state changed since
     the preview and the run was not reclaimed.
 
-    Both Qualys artifact IDs must be attached before this function is called.
-    The uncertain-creation marker is the confirmation that this run went through
-    reconciliation. After a successful claim, generation will find the existing
-    Qualys report IDs and proceed directly to polling and download.
+    Every artifact that was attempted during the failed run must have its ID
+    attached before this function is called. Artifacts whose status is NULL
+    were never initiated and do not need reconciliation — the generator creates
+    them from scratch. The uncertain-creation marker confirms this run went
+    through the reconciliation workflow. After a successful claim, generation
+    finds any existing Qualys IDs and proceeds to polling and download,
+    creating only the artifacts that were never initiated.
     """
     generation_token = str(uuid4())
     try:
@@ -357,8 +365,10 @@ def claim_reconciled_run_reset(
                            IN COALESCE(error_message, '')) > 0
                        OR POSITION('creation outcome is uncertain'
                            IN COALESCE(error_message, '')) > 0)
-                  AND qualys_detail_report_id IS NOT NULL
-                  AND qualys_xml_report_id IS NOT NULL
+                  AND (qualys_detail_report_id IS NOT NULL
+                       OR qualys_detail_report_status IS NULL)
+                  AND (qualys_xml_report_id IS NOT NULL
+                       OR qualys_xml_report_status IS NULL)
                 RETURNING id, stakeholder_tag, status
                 """,
                 (RUNNING, generation_token, EMAIL_PENDING, run_id),
