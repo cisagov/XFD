@@ -110,8 +110,14 @@ describe('RegionUsers', () => {
     });
 
     await waitFor(() => {
-      expect(apiGet).toHaveBeenCalledWith(`${getUsersURL}true`);
-      expect(apiGet).toHaveBeenCalledWith(`${getUsersURL}false`);
+      expect(apiGet).toHaveBeenCalledWith(
+        `${getUsersURL}true`,
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      );
+      expect(apiGet).toHaveBeenCalledWith(
+        `${getUsersURL}false`,
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      );
     });
 
     expect(apiGet.mock.calls.length).toBe(2);
@@ -134,8 +140,8 @@ describe('RegionUsers', () => {
       expect(apiGet.mock.calls.length).toBe(4);
     });
 
-    expect(apiGet.mock.calls[2]).toEqual([`${getUsersURL}true`]);
-    expect(apiGet.mock.calls[3]).toEqual([`${getUsersURL}false`]);
+    expect(apiGet.mock.calls[2][0]).toBe(`${getUsersURL}true`);
+    expect(apiGet.mock.calls[3][0]).toBe(`${getUsersURL}false`);
 
     await act(async () => {
       vi.advanceTimersByTime(REGISTRATION_USERS_REFRESH_INTERVAL_MS);
@@ -289,8 +295,8 @@ describe('RegionUsers', () => {
       expect(apiGet.mock.calls.length).toBe(4);
     });
 
-    expect(apiGet.mock.calls[2]).toEqual([`${getUsersURL}true`]);
-    expect(apiGet.mock.calls[3]).toEqual([`${getUsersURL}false`]);
+    expect(apiGet.mock.calls[2][0]).toBe(`${getUsersURL}true`);
+    expect(apiGet.mock.calls[3][0]).toBe(`${getUsersURL}false`);
   });
 
   it('skips a refresh when one is already in flight', async () => {
@@ -317,8 +323,14 @@ describe('RegionUsers', () => {
 
     // Initial load fires: pending call is hanging, current call resolved
     await waitFor(() => {
-      expect(apiGet).toHaveBeenCalledWith(`${getUsersURL}true`);
-      expect(apiGet).toHaveBeenCalledWith(`${getUsersURL}false`);
+      expect(apiGet).toHaveBeenCalledWith(
+        `${getUsersURL}true`,
+        expect.anything()
+      );
+      expect(apiGet).toHaveBeenCalledWith(
+        `${getUsersURL}false`,
+        expect.anything()
+      );
     });
     expect(apiGet.mock.calls.length).toBe(2);
 
@@ -343,6 +355,31 @@ describe('RegionUsers', () => {
     await waitFor(() => {
       expect(apiGet.mock.calls.length).toBe(4);
     });
+  });
+
+  it('aborts in-flight requests on unmount', async () => {
+    let capturedSignal: AbortSignal | undefined;
+
+    apiGet.mockImplementation((url: string, opts?: { signal?: AbortSignal }) => {
+      if (url === `${getUsersURL}true`) {
+        capturedSignal = opts?.signal;
+      }
+      return new Promise<User[]>(() => {});
+    });
+
+    const { unmount } = render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
+
+    await waitFor(() => {
+      expect(capturedSignal).toBeDefined();
+    });
+
+    expect(capturedSignal!.aborted).toBe(false);
+
+    unmount();
+
+    expect(capturedSignal!.aborted).toBe(true);
   });
 
   it('shows a per-table error when one request fails and the other succeeds', async () => {
