@@ -536,7 +536,7 @@ export const RegionUsers: React.FC = () => {
             showToolbar
             sx={{
               '& .MuiDataGrid-toolbarContainer': {
-                minHeight: 48,
+                justifyContent: 'flex-start',
                 overflow: 'visible',
                 paddingTop: 1.5,
                 paddingBottom: 1
@@ -564,6 +564,7 @@ export const RegionUsers: React.FC = () => {
               toolbar: {
                 csvOptions: { disableToolbarButton: true },
                 printOptions: { disableToolbarButton: true },
+
                 showQuickFilter: false
               },
               basePopper: {
@@ -574,7 +575,7 @@ export const RegionUsers: React.FC = () => {
             showToolbar
             sx={{
               '& .MuiDataGrid-toolbarContainer': {
-                minHeight: 48,
+                justifyContent: 'flex-start',
                 overflow: 'visible',
                 paddingTop: 1.5,
                 paddingBottom: 1
