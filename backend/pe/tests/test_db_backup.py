@@ -1,6 +1,7 @@
 """Tests for the PE database backup script."""
 
 # Standard Python Libraries
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import tempfile
@@ -105,18 +106,19 @@ class DumpCommandTests(unittest.TestCase):
         }
 
         with tempfile.TemporaryDirectory() as temporary_directory:
-            with (
-                patch.object(
-                    db_backup,
-                    "BACKUP_ROOT",
-                    Path(temporary_directory),
-                ),
-                patch.object(db_backup, "DATE", "2026-11-19"),
-            ):
-                result = db_backup.create_backup_files()
+            backup_folder = Path(temporary_directory) / "backup"
+            result = db_backup.create_backup_files(backup_folder)
 
         self.assertFalse(result)
         self.assertEqual(mock_run_dump_cmd.call_count, 2)
+        self.assertEqual(
+            mock_run_dump_cmd.call_args_list[0].args[2],
+            backup_folder / "pg_dumpall_stderr.txt",
+        )
+        self.assertEqual(
+            mock_run_dump_cmd.call_args_list[1].args[2],
+            backup_folder / "pg_dump_stderr.txt",
+        )
 
         globals_command = mock_run_dump_cmd.call_args_list[0].args[0]
         database_command = mock_run_dump_cmd.call_args_list[1].args[0]
@@ -147,16 +149,9 @@ class DumpCommandTests(unittest.TestCase):
     def test_create_backup_files_reports_failure(self, mock_locate_executable):
         """Return a failure result when required dump utilities are unavailable."""
         with tempfile.TemporaryDirectory() as temporary_directory:
-            with (
-                patch.object(
-                    db_backup,
-                    "BACKUP_ROOT",
-                    Path(temporary_directory),
-                ),
-                patch.object(db_backup, "DATE", "2026-11-19"),
-                self.assertLogs(db_backup.LOGGER, level="ERROR"),
-            ):
-                result = db_backup.create_backup_files()
+            backup_folder = Path(temporary_directory) / "backup"
+            with self.assertLogs(db_backup.LOGGER, level="ERROR"):
+                result = db_backup.create_backup_files(backup_folder)
 
         self.assertTrue(result)
         mock_locate_executable.assert_called_once_with("pg_dumpall")
@@ -173,7 +168,7 @@ class S3UploadTests(unittest.TestCase):
 
         db_backup.upload_backup_to_s3(
             backup_file,
-            "2026-11-19",
+            "2026-11-19/14-35-27.123456-UTC",
             "test-backup-bucket",
         )
 
@@ -181,7 +176,7 @@ class S3UploadTests(unittest.TestCase):
         s3_client.upload_file.assert_called_once_with(
             str(backup_file),
             "test-backup-bucket",
-            "2026-11-19/pedb_dump.sql",
+            "2026-11-19/14-35-27.123456-UTC/pedb_dump.sql",
         )
 
     @patch.object(db_backup.boto3, "client")
@@ -214,49 +209,55 @@ class RunDatabaseBackupTests(unittest.TestCase):
     """Verify the top-level database backup workflow."""
 
     @patch.object(db_backup, "upload_backup_to_s3")
-    @patch.object(db_backup, "get_backup_bucket_name")
-    @patch.object(db_backup, "create_backup_files")
+    @patch.object(
+        db_backup, "get_backup_bucket_name", return_value="test-backup-bucket"
+    )
+    @patch.object(db_backup, "create_backup_files", return_value=False)
     def test_run_db_backup_uploads_all_files(
         self,
         mock_create_backup_files,
-        mock_get_bucket_name,
+        _mock_get_bucket_name,
         mock_upload,
     ):
-        """Upload the database, globals, and stderr files after a valid dump."""
-        mock_create_backup_files.return_value = False
-        mock_get_bucket_name.return_value = "test-backup-bucket"
+        """Upload four files per run under distinct same-day prefixes."""
+        run_times = [
+            datetime(2026, 11, 19, 14, 35, 27, 123456, tzinfo=timezone.utc),
+            datetime(2026, 11, 19, 14, 35, 27, 654321, tzinfo=timezone.utc),
+        ]
+        filenames = (
+            "pedb_dump.sql",
+            "pedb_globals.sql",
+            "pg_dumpall_stderr.txt",
+            "pg_dump_stderr.txt",
+        )
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             backup_root = Path(temporary_directory)
-
             with (
                 patch.object(db_backup, "BACKUP_ROOT", backup_root),
-                patch.object(db_backup, "DATE", "2026-11-19"),
+                patch.object(db_backup.datetime, "datetime") as mock_clock,
             ):
+                mock_clock.now.side_effect = run_times
+                db_backup.run_db_backup()
                 db_backup.run_db_backup()
 
-            backup_folder = backup_root / "backups_2026-11-19"
-
+        first_folder = backup_root / "backups_2026-11-19_14-35-27.123456-UTC"
+        second_folder = backup_root / "backups_2026-11-19_14-35-27.654321-UTC"
         self.assertEqual(
-            mock_upload.call_args_list,
-            [
-                call(
-                    backup_folder / "pedb_dump.sql",
-                    "2026-11-19",
-                    "test-backup-bucket",
-                ),
-                call(
-                    backup_folder / "pedb_globals.sql",
-                    "2026-11-19",
-                    "test-backup-bucket",
-                ),
-                call(
-                    backup_folder / "stderr.txt",
-                    "2026-11-19",
-                    "test-backup-bucket",
-                ),
-            ],
+            mock_create_backup_files.call_args_list,
+            [call(first_folder), call(second_folder)],
         )
+
+        expected_uploads = []
+        for folder, prefix in (
+            (first_folder, "2026-11-19/14-35-27.123456-UTC"),
+            (second_folder, "2026-11-19/14-35-27.654321-UTC"),
+        ):
+            expected_uploads.extend(
+                call(folder / filename, prefix, "test-backup-bucket")
+                for filename in filenames
+            )
+        self.assertEqual(mock_upload.call_args_list, expected_uploads)
 
     @patch.object(db_backup, "upload_backup_to_s3")
     @patch.object(db_backup, "create_backup_files", return_value=True)
@@ -269,7 +270,7 @@ class RunDatabaseBackupTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Database backup failed"):
             db_backup.run_db_backup()
 
-        mock_create_backup_files.assert_called_once_with()
+        mock_create_backup_files.assert_called_once()
         mock_upload.assert_not_called()
 
 
