@@ -2,6 +2,7 @@
 
 # Standard Python Libraries
 import argparse
+import logging
 import sys
 from contextlib import closing
 from typing import Sequence
@@ -17,6 +18,8 @@ from was_reports.storage.s3_reports import S3_STORAGE
 from was_reports.utils.database import connect
 from was_reports.utils.env import getenv, require_env
 from was_reports.utils.logging_config import configure_logging, exception_details
+
+LOGGER = logging.getLogger(__name__)
 
 CONFIRMATION = "RESUME"
 
@@ -112,22 +115,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         ]
 
     for check in checks:
-        print(_format_check(check))
+        message = _format_check(check)
+        print(message)
+        LOGGER.info("%s", message)
 
     blocked = [check for check in checks if not check.eligible]
     if blocked:
-        print(
-            "Resume blocked. No runs were changed.",
-            file=sys.stderr,
-        )
+        message = "Resume blocked. No runs were changed."
+        print(message, file=sys.stderr)
+        LOGGER.warning("%s", message)
         return 2
 
     if not arguments.apply:
-        print(
-            "Preview only. Re-run with --apply --confirm {} --send-email.".format(
-                CONFIRMATION
-            )
+        message = "Preview only. Re-run with --apply --confirm {} --send-email.".format(
+            CONFIRMATION
         )
+        print(message)
+        LOGGER.info("%s", message)
         return 0
 
     source_email = require_env("WAS_EMAIL_SOURCE")
@@ -146,24 +150,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             continue
         claimed_pairs.append(result)
-        print("Run {}: claimed.".format(run_id))
+        message = "Run {}: claimed.".format(run_id)
+        print(message)
+        LOGGER.info("%s", message)
     if claim_failures:
         for failed_run_id, reason in claim_failures:
-            print(
-                "Run {}: claim failed — {}.".format(failed_run_id, reason),
-                file=sys.stderr,
-            )
+            message = "Run {}: claim failed — {}.".format(failed_run_id, reason)
+            print(message, file=sys.stderr)
+            LOGGER.error("%s", message)
         if claimed_pairs:
             claimed_ids = ", ".join(
                 str(candidate.report_run_id)
                 for candidate, _ in claimed_pairs
             )
-            print(
+            message = (
                 "Runs {} were already reset to running and will time out if not "
                 "re-processed. Preview again after the stale-run cleanup window "
-                "to retry them.".format(claimed_ids),
-                file=sys.stderr,
+                "to retry them.".format(claimed_ids)
             )
+            print(message, file=sys.stderr)
+            LOGGER.warning("%s", message)
         return 1
 
     summary = run_recent_scan_reports(
@@ -179,11 +185,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         retry_ready_emails=False,
         pre_claimed_candidates=claimed_pairs,
     )
-    print(
-        "Resume completed: selected={}; generated={}; sent={}; failed={}.".format(
-            summary.candidates, summary.generated, summary.sent, summary.failed
-        )
+    message = "Resume completed: selected={}; generated={}; sent={}; failed={}.".format(
+        summary.candidates, summary.generated, summary.sent, summary.failed
     )
+    print(message)
+    LOGGER.info("%s", message)
     return 1 if summary.failed else 0
 
 
