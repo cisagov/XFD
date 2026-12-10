@@ -159,6 +159,8 @@ def build_command(service_type: str, org: str) -> list[str]:
         return ["pe-source", "shodan_top_cves"]
     elif service_type == "xpanse":
         return ["pe-source", "xpanse", "--org={}".format(org)]
+    if "ip_status_refresh" in service_type:
+        return ["pe-source", "ip_status_refresh", "--orgs={}".format(org)]
     else:
         raise ValueError("Unsupported SERVICE_TYPE: {}".format(service_type))
 
