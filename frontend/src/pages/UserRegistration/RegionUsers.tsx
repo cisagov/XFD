@@ -71,8 +71,6 @@ type RegisterApprovalResponse = {
   email_sent: boolean;
 };
 
-/** Refresh pending/member tables while admins work on this page (ms). */
-const REGISTRATION_USERS_REFRESH_INTERVAL_MS = 60_000;
 const INITIAL_ERROR_STATES: ErrorStates = {
   getPendingUsersError: '',
   getCurrentUsersError: '',
@@ -120,7 +118,6 @@ export const RegionUsers: React.FC = () => {
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const refreshInFlightRef = useRef(false);
-  const resetPollingRef = useRef<(() => void) | null>(null);
 
   const fetchPendingUsers = useCallback(async () => {
     try {
@@ -164,48 +161,9 @@ export const RegionUsers: React.FC = () => {
     }
   }, [fetchPendingUsers, fetchCurrentUsers]);
 
-  const isRegistrationDialogOpen =
-    dialogStates.isOrgDialogOpen ||
-    dialogStates.isDenyDialogOpen ||
-    dialogStates.isInfoDialogOpen ||
-    dialogStates.isUserAlreadyApprovedDialogOpen;
-
   useEffect(() => {
     refreshRegistrationUsers();
   }, [refreshRegistrationUsers]);
-
-  useEffect(() => {
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let cancelled = false;
-
-    const scheduleNext = () => {
-      if (cancelled) return;
-      if (timeoutId !== null) clearTimeout(timeoutId);
-      timeoutId = setTimeout(async () => {
-        if (!cancelled && !document.hidden && !isRegistrationDialogOpen) {
-          await refreshRegistrationUsers();
-        }
-        scheduleNext();
-      }, REGISTRATION_USERS_REFRESH_INTERVAL_MS);
-    };
-
-    resetPollingRef.current = scheduleNext;
-    scheduleNext();
-
-    const onVisibilityChange = () => {
-      if (!document.hidden && !isRegistrationDialogOpen) {
-        refreshRegistrationUsers();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-
-    return () => {
-      cancelled = true;
-      resetPollingRef.current = null;
-      if (timeoutId !== null) clearTimeout(timeoutId);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [refreshRegistrationUsers, isRegistrationDialogOpen]);
 
   const deleteUser = useCallback(
     async (user_id: string): Promise<boolean> => {
@@ -522,7 +480,6 @@ export const RegionUsers: React.FC = () => {
 
   const handleManualRefresh = useCallback(async () => {
     await refreshRegistrationUsers();
-    resetPollingRef.current?.();
   }, [refreshRegistrationUsers]);
 
   const handleOrgSelectionChange = useCallback((org: any) => {
