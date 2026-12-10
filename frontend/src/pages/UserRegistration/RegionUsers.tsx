@@ -3,10 +3,12 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 // Material-UI Components
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import CheckCircleOutline from '@mui/icons-material/CheckCircleOutline';
 import InfoOutline from '@mui/icons-material/InfoOutline';
+import RefreshIcon from '@mui/icons-material/Refresh';
 
 // DataGrid Components
 import {
@@ -116,61 +118,49 @@ export const RegionUsers: React.FC = () => {
     (selectedUser.user_type === 'regionalAdmin' ||
       selectedUser.user_type === 'globalView');
 
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const refreshInFlightRef = useRef(false);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const resetPollingRef = useRef<(() => void) | null>(null);
 
-  const fetchPendingUsers = useCallback(
-    async (signal?: AbortSignal) => {
-      try {
-        const rows = await apiGet<User[]>(`${getUsersURL}true`, { signal });
-        if (signal?.aborted) return;
-        setPendingUsers(rows);
-        setErrorStates((prev) => ({ ...prev, getPendingUsersError: '' }));
-        return rows;
-      } catch (e: any) {
-        if (signal?.aborted) return;
-        setErrorStates((prev) => ({
-          ...prev,
-          getPendingUsersError: e.message
-        }));
-        throw e;
-      }
-    },
-    [apiGet, getUsersURL]
-  );
+  const fetchPendingUsers = useCallback(async () => {
+    try {
+      const rows = await apiGet<User[]>(`${getUsersURL}true`);
+      setPendingUsers(rows);
+      setErrorStates((prev) => ({ ...prev, getPendingUsersError: '' }));
+      return rows;
+    } catch (e: any) {
+      setErrorStates((prev) => ({
+        ...prev,
+        getPendingUsersError: e.message
+      }));
+      throw e;
+    }
+  }, [apiGet, getUsersURL]);
 
-  const fetchCurrentUsers = useCallback(
-    async (signal?: AbortSignal) => {
-      try {
-        const rows = await apiGet<User[]>(`${getUsersURL}false`, { signal });
-        if (signal?.aborted) return;
-        setCurrentUsers(transformUserData(rows));
-        setErrorStates((prev) => ({ ...prev, getCurrentUsersError: '' }));
-        return rows;
-      } catch (e: any) {
-        if (signal?.aborted) return;
-        setErrorStates((prev) => ({
-          ...prev,
-          getCurrentUsersError: e.message
-        }));
-        throw e;
-      }
-    },
-    [apiGet, getUsersURL]
-  );
+  const fetchCurrentUsers = useCallback(async () => {
+    try {
+      const rows = await apiGet<User[]>(`${getUsersURL}false`);
+      setCurrentUsers(transformUserData(rows));
+      setErrorStates((prev) => ({ ...prev, getCurrentUsersError: '' }));
+      return rows;
+    } catch (e: any) {
+      setErrorStates((prev) => ({
+        ...prev,
+        getCurrentUsersError: e.message
+      }));
+      throw e;
+    }
+  }, [apiGet, getUsersURL]);
 
   const refreshRegistrationUsers = useCallback(async () => {
     if (refreshInFlightRef.current) return;
     refreshInFlightRef.current = true;
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+    setIsRefreshing(true);
     try {
-      await Promise.allSettled([
-        fetchPendingUsers(controller.signal),
-        fetchCurrentUsers(controller.signal)
-      ]);
+      await Promise.allSettled([fetchPendingUsers(), fetchCurrentUsers()]);
     } finally {
       refreshInFlightRef.current = false;
+      setIsRefreshing(false);
     }
   }, [fetchPendingUsers, fetchCurrentUsers]);
 
@@ -182,9 +172,6 @@ export const RegionUsers: React.FC = () => {
 
   useEffect(() => {
     refreshRegistrationUsers();
-    return () => {
-      abortControllerRef.current?.abort();
-    };
   }, [refreshRegistrationUsers]);
 
   useEffect(() => {
@@ -193,6 +180,7 @@ export const RegionUsers: React.FC = () => {
 
     const scheduleNext = () => {
       if (cancelled) return;
+      if (timeoutId !== null) clearTimeout(timeoutId);
       timeoutId = setTimeout(async () => {
         if (!cancelled && !document.hidden && !isRegistrationDialogOpen) {
           await refreshRegistrationUsers();
@@ -201,6 +189,7 @@ export const RegionUsers: React.FC = () => {
       }, REGISTRATION_USERS_REFRESH_INTERVAL_MS);
     };
 
+    resetPollingRef.current = scheduleNext;
     scheduleNext();
 
     const onVisibilityChange = () => {
@@ -212,6 +201,7 @@ export const RegionUsers: React.FC = () => {
 
     return () => {
       cancelled = true;
+      resetPollingRef.current = null;
       if (timeoutId !== null) clearTimeout(timeoutId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
@@ -530,6 +520,11 @@ export const RegionUsers: React.FC = () => {
     }
   };
 
+  const handleManualRefresh = useCallback(async () => {
+    await refreshRegistrationUsers();
+    resetPollingRef.current?.();
+  }, [refreshRegistrationUsers]);
+
   const handleOrgSelectionChange = useCallback((org: any) => {
     setSelectedOrg({
       type: 'include',
@@ -552,7 +547,19 @@ export const RegionUsers: React.FC = () => {
           {`${formattedUserType} Dashboard`}
         </Typography>
         <br />
-        <ExportCustomerMetricsButton />
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+          <ExportCustomerMetricsButton />
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<RefreshIcon />}
+            onClick={handleManualRefresh}
+            disabled={isRefreshing}
+            aria-label="Refresh user lists"
+          >
+            Refresh
+          </Button>
+        </Box>
         <Typography variant="h2" style={{ fontSize: '1.25rem' }} pb={2} pt={2}>
           Pending Requests
         </Typography>
