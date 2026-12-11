@@ -2103,9 +2103,7 @@ class VwOrgsTotalIps(models.Model):
 class MatVwOrgsAllIps(models.Model):
     """Define MatVwOrgsAllIps model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     cyhy_db_name = models.TextField(blank=True, null=True)
     ip_addresses = ArrayField(
         models.GenericIPAddressField(blank=True, null=True), blank=True, null=True
