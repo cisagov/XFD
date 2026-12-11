@@ -8,6 +8,8 @@ import time
 from typing import Callable, Dict, Optional
 
 # Third-Party Libraries
+from defusedxml import ElementTree as DefusedElementTree
+
 # Qualys XML parsing below always supplies entity- and network-disabled parsers.
 from lxml import etree, objectify  # nosec B410
 
@@ -28,6 +30,7 @@ DETAIL_REPORT_TEMPLATE_ID = "2201149"
 CUSTOMER_PARENT_TAG = "WAS_CUSTOMERS"
 DEFAULT_CREATE_RECONCILE_TIMEOUT_SECONDS = 1800.0
 DEFAULT_CREATE_RECONCILE_POLL_SECONDS = 30.0
+FINDING_LOOKUP_BATCH_SIZE = 500
 LOGGER = logging.getLogger(__name__)
 
 
@@ -39,6 +42,16 @@ class QualysReportReference:
     name: str
     report_format: str
     status: str | None
+
+
+@dataclass(frozen=True)
+class QualysFindingDetails:
+    """Verified application identity and optional status metadata for a finding."""
+
+    application: tuple[str, str]
+    status: str | None
+    last_detected: str | None
+    is_ignored: str | None
 
 
 @dataclass(frozen=True)
@@ -71,6 +84,127 @@ def xml_to_string(root) -> str:
     objectify.deannotate(root, xsi_nil=True, pytype=True, xsi=True)
     etree.cleanup_namespaces(root)
     return etree.tostring(root, encoding="unicode")
+
+
+def _ownership_field(element, name: str) -> str:
+    """Read one nonempty scalar field or reject an ambiguous ownership response."""
+    fields = element.findall(name)
+    if len(fields) != 1 or len(fields[0]) or not (fields[0].text or "").strip():
+        raise LookupError("Qualys returned an incomplete or ambiguous ownership field.")
+    return fields[0].text
+
+
+def _optional_finding_field(element, name: str) -> str | None:
+    """Read optional scalar metadata only when Qualys supplies it unambiguously."""
+    fields = element.findall(name)
+    if len(fields) != 1 or len(fields[0]):
+        return None
+    return (fields[0].text or "").strip() or None
+
+
+def _parse_finding_applications(
+    response: str, finding_type: str, requested: dict[str, str]
+) -> dict[tuple[str, str], QualysFindingDetails]:
+    """Verify every ID and QID in the batch before exposing finding metadata."""
+    root = DefusedElementTree.fromstring(response.encode(), forbid_dtd=True)
+    if (
+        root.tag != "ServiceResponse"
+        or _ownership_field(root, "responseCode") != "SUCCESS"
+        or _ownership_field(root, "hasMoreRecords").strip().lower() != "false"
+    ):
+        raise LookupError("Qualys finding ownership lookup failed or was truncated.")
+    if root.find("count") is not None:
+        count = _ownership_field(root, "count").strip()
+        if count != str(len(requested)):
+            raise LookupError(
+                "Qualys finding ownership count does not match the request."
+            )
+    data = root.findall("data")
+    if len(data) != 1:
+        raise LookupError("Qualys returned incomplete or ambiguous finding records.")
+
+    applications = {}
+    for record in data[0]:
+        if record.tag != "Finding":
+            raise LookupError("Qualys returned an unexpected finding record.")
+        finding_id = _ownership_field(record, "id")
+        identity = (finding_type, finding_id)
+        if (
+            identity in applications
+            or _ownership_field(record, "type") != finding_type
+            or _ownership_field(record, "qid") != requested.get(finding_id)
+        ):
+            raise LookupError("Qualys returned conflicting finding ownership data.")
+        web_apps = record.findall("webApp")
+        if len(web_apps) != 1:
+            raise LookupError("Qualys did not return exactly one finding owner.")
+        applications[identity] = QualysFindingDetails(
+            application=(
+                _ownership_field(web_apps[0], "name"),
+                _ownership_field(web_apps[0], "url"),
+            ),
+            status=_optional_finding_field(record, "status"),
+            last_detected=_optional_finding_field(record, "lastDetectedDate"),
+            is_ignored=_optional_finding_field(record, "isIgnored"),
+        )
+    if len(applications) != len(requested):
+        raise LookupError("Qualys did not identify every flat report finding.")
+    return applications
+
+
+def resolve_finding_applications(
+    client: QualysClient, findings: dict[tuple[str, str], str]
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """Resolve typed finding identities to their verified application names and URLs."""
+    return {
+        identity: details.application
+        for identity, details in resolve_finding_details(client, findings).items()
+    }
+
+
+def resolve_finding_details(
+    client: QualysClient, findings: dict[tuple[str, str], str]
+) -> dict[tuple[str, str], QualysFindingDetails]:
+    """Resolve exact application ownership and status metadata by type, ID, and QID.
+
+    Search each type separately because numeric IDs can belong to multiple types.
+    A failed or incomplete batch raises an error before any mapping is returned.
+    """
+    ids_by_type: dict[str, list[str]] = {}
+    for finding_type, finding_id in findings:
+        if (
+            finding_type not in ("VULNERABILITY", "INFORMATION_GATHERED")
+            or not finding_id.isascii()
+            or not finding_id.isdecimal()
+        ):
+            raise LookupError("Invalid Qualys finding type or ID for ownership lookup.")
+        ids_by_type.setdefault(finding_type, []).append(finding_id)
+
+    applications = {}
+    for finding_type, finding_ids in ids_by_type.items():
+        for start in range(0, len(finding_ids), FINDING_LOOKUP_BATCH_SIZE):
+            batch = finding_ids[start : start + FINDING_LOOKUP_BATCH_SIZE]
+            requested = {
+                finding_id: findings[(finding_type, finding_id)] for finding_id in batch
+            }
+            payload = E.ServiceRequest(
+                E.preferences(E.limitResults(str(len(batch) + 1)), E.verbose("false")),
+                E.filters(
+                    E.Criteria(", ".join(batch), field="id", operator="IN"),
+                    E.Criteria(finding_type, field="type", operator="EQUALS"),
+                ),
+            )
+            response = client.request(
+                QualysRequest(
+                    endpoint="/search/was/finding",
+                    payload=xml_to_string(payload),
+                    http_method="POST",
+                )
+            )
+            applications.update(
+                _parse_finding_applications(response, finding_type, requested)
+            )
+    return applications
 
 
 def build_tag_lookup_payload(tag_name: str) -> str:

@@ -675,7 +675,9 @@ def approve_user_registration(user_id, approval_data, current_user):
         # Lock the user to avoid creating duplicate roles or approval emails.
         user = User.objects.select_for_update().get(id=user_id)
         already_approved = (
-            user.date_approved is not None and user.approved_by is not None
+            user.date_approved is not None
+            and user.approved_by is not None
+            and user.invite_pending is False
         )
         if already_approved:
             return {
@@ -705,8 +707,10 @@ def approve_user_registration(user_id, approval_data, current_user):
         user.can_select_own_state = False
         if requested_user_type:
             user.user_type = requested_user_type
-        user.date_approved = now()
-        user.approved_by = current_user
+        if user.date_approved is None:
+            user.date_approved = now()
+        if user.approved_by is None:
+            user.approved_by = current_user
         user.first_login = True
         user.save()
 

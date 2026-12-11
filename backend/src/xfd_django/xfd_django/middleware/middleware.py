@@ -80,6 +80,15 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             ),  # Response time in ms
             "aws_request_id": request_id,
         }
+
+        query_params = dict(request.query_params)
+        if query_params:
+            end_log["queryParams"] = query_params
+        if hasattr(request.state, "result_count"):
+            end_log["resultCount"] = request.state.result_count
+        if hasattr(request.state, "user_type"):
+            end_log["userType"] = request.state.user_type
+
         self.logger.info(json.dumps(end_log))
 
         return response

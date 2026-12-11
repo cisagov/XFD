@@ -1,12 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 
 // Material-UI Components
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import Typography from '@mui/material/Typography';
 import CheckCircleOutline from '@mui/icons-material/CheckCircleOutline';
 import InfoOutline from '@mui/icons-material/InfoOutline';
+import RefreshIcon from '@mui/icons-material/Refresh';
 
 // DataGrid Components
 import {
@@ -54,7 +56,8 @@ type DialogStates = {
 };
 
 type ErrorStates = {
-  getUsersError: string;
+  getPendingUsersError: string;
+  getCurrentUsersError: string;
   getUpdateError: string;
   getDeleteError: string;
 };
@@ -68,10 +71,9 @@ type RegisterApprovalResponse = {
   email_sent: boolean;
 };
 
-/** Refresh pending/member tables while admins work on this page (ms). */
-const REGISTRATION_USERS_REFRESH_INTERVAL_MS = 30_000;
 const INITIAL_ERROR_STATES: ErrorStates = {
-  getUsersError: '',
+  getPendingUsersError: '',
+  getCurrentUsersError: '',
   getUpdateError: '',
   getDeleteError: ''
 };
@@ -114,14 +116,20 @@ export const RegionUsers: React.FC = () => {
     (selectedUser.user_type === 'regionalAdmin' ||
       selectedUser.user_type === 'globalView');
 
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const refreshInFlightRef = useRef(false);
+
   const fetchPendingUsers = useCallback(async () => {
     try {
       const rows = await apiGet<User[]>(`${getUsersURL}true`);
       setPendingUsers(rows);
-      setErrorStates((prev) => ({ ...prev, getUsersError: '' }));
+      setErrorStates((prev) => ({ ...prev, getPendingUsersError: '' }));
       return rows;
     } catch (e: any) {
-      setErrorStates((prev) => ({ ...prev, getUsersError: e.message }));
+      setErrorStates((prev) => ({
+        ...prev,
+        getPendingUsersError: e.message
+      }));
       throw e;
     }
   }, [apiGet, getUsersURL]);
@@ -130,54 +138,32 @@ export const RegionUsers: React.FC = () => {
     try {
       const rows = await apiGet<User[]>(`${getUsersURL}false`);
       setCurrentUsers(transformUserData(rows));
-      setErrorStates((prev) => ({ ...prev, getUsersError: '' }));
+      setErrorStates((prev) => ({ ...prev, getCurrentUsersError: '' }));
       return rows;
     } catch (e: any) {
-      setErrorStates((prev) => ({ ...prev, getUsersError: e.message }));
+      setErrorStates((prev) => ({
+        ...prev,
+        getCurrentUsersError: e.message
+      }));
       throw e;
     }
   }, [apiGet, getUsersURL]);
 
-  const isRegistrationDialogOpen =
-    dialogStates.isOrgDialogOpen ||
-    dialogStates.isDenyDialogOpen ||
-    dialogStates.isInfoDialogOpen ||
-    dialogStates.isUserAlreadyApprovedDialogOpen;
-
-  useEffect(() => {
-    fetchPendingUsers();
-    fetchCurrentUsers();
+  const refreshRegistrationUsers = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    setIsRefreshing(true);
+    try {
+      await Promise.allSettled([fetchPendingUsers(), fetchCurrentUsers()]);
+    } finally {
+      refreshInFlightRef.current = false;
+      setIsRefreshing(false);
+    }
   }, [fetchPendingUsers, fetchCurrentUsers]);
 
-  // Keep registration tables in sync with the server. Polling is paused while a
-  // dialog is open (so approve/deny flows are not disrupted) and while the tab
-  // is hidden. Does not reset session inactivity — that only tracks mouse/keyboard.
   useEffect(() => {
-    const refreshRegistrationTables = () => {
-      if (document.hidden || isRegistrationDialogOpen) {
-        return;
-      }
-      fetchPendingUsers();
-      fetchCurrentUsers();
-    };
-
-    const intervalId = window.setInterval(
-      refreshRegistrationTables,
-      REGISTRATION_USERS_REFRESH_INTERVAL_MS
-    );
-
-    const onVisibilityChange = () => {
-      if (!document.hidden) {
-        refreshRegistrationTables();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-
-    return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [fetchPendingUsers, fetchCurrentUsers, isRegistrationDialogOpen]);
+    refreshRegistrationUsers();
+  }, [refreshRegistrationUsers]);
 
   const deleteUser = useCallback(
     async (user_id: string): Promise<boolean> => {
@@ -248,7 +234,13 @@ export const RegionUsers: React.FC = () => {
             '{organization_id}',
             orgObject.id // Extract ID for the API call
           ),
-          { body: { user_id: selectedUser.id, role: 'user' } }
+          {
+            body: {
+              user_id: selectedUser.id,
+              role: 'user',
+              pre_approval: isSaveAction
+            }
+          }
         );
         return updateUser(selectedUser, isSaveAction);
       } catch (e: any) {
@@ -492,6 +484,10 @@ export const RegionUsers: React.FC = () => {
     }
   };
 
+  const handleManualRefresh = useCallback(async () => {
+    await refreshRegistrationUsers();
+  }, [refreshRegistrationUsers]);
+
   const handleOrgSelectionChange = useCallback((org: any) => {
     setSelectedOrg({
       type: 'include',
@@ -514,7 +510,19 @@ export const RegionUsers: React.FC = () => {
           {`${formattedUserType} Dashboard`}
         </Typography>
         <br />
-        <ExportCustomerMetricsButton />
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+          <ExportCustomerMetricsButton />
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<RefreshIcon />}
+            onClick={handleManualRefresh}
+            disabled={isRefreshing}
+            aria-label="Refresh user lists"
+          >
+            Refresh
+          </Button>
+        </Box>
         <Typography variant="h2" style={{ fontSize: '1.25rem' }} pb={2} pt={2}>
           Pending Requests
         </Typography>
@@ -536,7 +544,7 @@ export const RegionUsers: React.FC = () => {
             showToolbar
             sx={{
               '& .MuiDataGrid-toolbarContainer': {
-                minHeight: 48,
+                justifyContent: 'flex-start',
                 overflow: 'visible',
                 paddingTop: 1.5,
                 paddingBottom: 1
@@ -544,10 +552,9 @@ export const RegionUsers: React.FC = () => {
             }}
           />
         </Paper>
-        {errorStates.getUsersError && (
+        {errorStates.getPendingUsersError && (
           <Alert severity="error">
-            Error retrieving users from the database:{' '}
-            {errorStates.getUsersError}
+            Error retrieving pending users: {errorStates.getPendingUsersError}
           </Alert>
         )}
         <Typography variant="h2" style={{ fontSize: '1.25rem' }} pb={2} pt={5}>
@@ -564,6 +571,7 @@ export const RegionUsers: React.FC = () => {
               toolbar: {
                 csvOptions: { disableToolbarButton: true },
                 printOptions: { disableToolbarButton: true },
+
                 showQuickFilter: false
               },
               basePopper: {
@@ -574,7 +582,7 @@ export const RegionUsers: React.FC = () => {
             showToolbar
             sx={{
               '& .MuiDataGrid-toolbarContainer': {
-                minHeight: 48,
+                justifyContent: 'flex-start',
                 overflow: 'visible',
                 paddingTop: 1.5,
                 paddingBottom: 1
@@ -582,6 +590,11 @@ export const RegionUsers: React.FC = () => {
             }}
           />
         </Paper>
+        {errorStates.getCurrentUsersError && (
+          <Alert severity="error">
+            Error retrieving current users: {errorStates.getCurrentUsersError}
+          </Alert>
+        )}
       </Box>
       <ConfirmDialog
         isOpen={dialogStates.isOrgDialogOpen}

@@ -2,6 +2,7 @@
 
 # Standard Python Libraries
 from datetime import datetime
+import json
 import logging
 import os
 import secrets
@@ -594,6 +595,67 @@ def test_register_approve_success(mock_email):
         last_name=user_to_approve.last_name,
         template="crossfeed_approval_notification.html",
     )
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+@patch("xfd_api.api_methods.user.send_registration_approved_email")
+def test_register_approve_completes_preapproved_user(mock_email):
+    """Final registration approval completes a previously saved organization role."""
+    mock_email.return_value = True
+    current_user = User.objects.create(
+        first_name="Admin",
+        last_name="User",
+        email="{}@crossfeed.cisa.gov".format(secrets.token_hex(4)),
+        user_type=UserType.GLOBAL_ADMIN,
+        region_id="region-1",
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+        invite_pending=False,
+        date_accepted_terms=datetime.now(),
+    )
+    user_to_approve = User.objects.create(
+        first_name="Pending",
+        last_name="User",
+        email="{}@example.com".format(secrets.token_hex(4)),
+        region_id="region-1",
+        invite_pending=True,
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+    )
+    organization = Organization.objects.create(
+        name="Virginia Organization {}".format(secrets.token_hex(4)),
+        acronym="VA{}".format(secrets.token_hex(4)),
+        root_domains=[],
+        ip_blocks=[],
+        is_passive=False,
+        state_name="Virginia",
+        region_id="3",
+    )
+    Role.objects.create(
+        user=user_to_approve,
+        organization=organization,
+        role="user",
+        approved=True,
+        approved_by=current_user,
+        created_by=current_user,
+    )
+
+    response = client.post(
+        "/users/{}/register/approve".format(user_to_approve.id),
+        json={"state": "Virginia", "organization_id": str(organization.id)},
+        headers={"Authorization": "Bearer {}".format(create_jwt_token(current_user))},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["already_approved"] is False
+    user_to_approve.refresh_from_db()
+    assert user_to_approve.invite_pending is False
+    assert user_to_approve.state == "Virginia"
+    assert user_to_approve.region_id == "3"
+    assert user_to_approve.date_approved is not None
+    assert user_to_approve.approved_by == current_user
+    assert user_to_approve.first_login is True
+    mock_email.assert_called_once()
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
@@ -1478,6 +1540,46 @@ def test_get_users_v2_empty_results():
 
     assert response.status_code == 200
     assert response.json() == []
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_get_users_v2_middleware_logs_diagnostics(caplog):
+    """Test that the middleware end_log includes queryParams, resultCount, and userType."""
+    regional_admin = User.objects.create(
+        first_name="Admin",
+        last_name="Regional",
+        email="{}@example.com".format(secrets.token_hex(4)),
+        user_type=UserType.REGIONAL_ADMIN,
+        state="CA",
+        region_id="R1",
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+    )
+
+    requests_logger = logging.getLogger("xfd.fastapi.requests")
+    requests_logger.addHandler(caplog.handler)
+    caplog.set_level(logging.INFO, logger="xfd.fastapi.requests")
+
+    response = client.get(
+        "/v2/users?invite_pending=true",
+        headers={"Authorization": "Bearer {}".format(create_jwt_token(regional_admin))},
+    )
+
+    requests_logger.removeHandler(caplog.handler)
+
+    assert response.status_code == 200
+
+    end_logs = [
+        json.loads(r.message)
+        for r in caplog.records
+        if "fastapi.requests" in r.name and r.message.startswith("{")
+    ]
+    completed = [log for log in end_logs if log.get("status_code") == 200]
+    assert len(completed) >= 1
+    log_entry = completed[0]
+    assert log_entry["queryParams"] == {"invite_pending": "true"}
+    assert isinstance(log_entry["resultCount"], int)
+    assert log_entry["userType"] is not None
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])

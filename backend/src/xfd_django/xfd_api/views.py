@@ -1462,13 +1462,17 @@ async def call_get_users_by_state(
     tags=["Users"],
 )
 async def call_get_users_v2(
+    request: Request,
     state: Optional[str] = Query(None),
     region_id: Optional[str] = Query(None),
     invite_pending: Optional[bool] = Query(None),
     current_user: User = Depends(get_current_active_user),
 ):
     """Get users with filter."""
-    return get_users_v2(state, region_id, invite_pending, current_user)
+    result = get_users_v2(state, region_id, invite_pending, current_user)
+    request.state.result_count = len(result)
+    request.state.user_type = current_user.user_type
+    return result
 
 
 @api_router.post(

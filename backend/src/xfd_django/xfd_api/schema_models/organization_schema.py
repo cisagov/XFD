@@ -176,6 +176,7 @@ class NewOrgUser(BaseModel):
 
     user_id: str
     role: str
+    pre_approval: bool = False
 
 
 class NewOrgScan(BaseModel):
