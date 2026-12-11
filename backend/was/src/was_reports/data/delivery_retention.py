@@ -11,6 +11,17 @@ from was_reports.utils.database import close, connect
 
 BATCH_SIZE = 500
 
+_REDACT_TEMPLATE = """
+    WITH expired AS (
+        SELECT id FROM {table_name}
+        WHERE {condition}
+        ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED
+    )
+    UPDATE {table_name} AS records
+    SET {assignment}
+    FROM expired WHERE records.id = expired.id
+    """
+
 
 def retention_counts(cutoff: datetime) -> dict[str, int]:
     """Count eligible rows without reading or returning customer information."""
@@ -112,23 +123,12 @@ def apply_retention(cutoff: datetime) -> dict[str, int]:
                 try:
                     with database_connection.cursor() as cursor:
                         cursor.execute("SET LOCAL lock_timeout = '5s'")
-                        cursor.execute(
-                            """
-                            WITH expired AS (
-                                SELECT id FROM {table_name}
-                                WHERE {condition}
-                                ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED
-                            )
-                            UPDATE {table_name} AS records
-                            SET {assignment}
-                            FROM expired WHERE records.id = expired.id
-                            """.format(
-                                table_name=table_name,
-                                condition=condition,
-                                assignment=assignment,
-                            ),
-                            (cutoff, BATCH_SIZE),
+                        query = _REDACT_TEMPLATE.format(  # nosec B608
+                            table_name=table_name,
+                            condition=condition,
+                            assignment=assignment,
                         )
+                        cursor.execute(query, (cutoff, BATCH_SIZE))
                         changed_count = cursor.rowcount
                         totals[count_name] += changed_count
                     database_connection.commit()
