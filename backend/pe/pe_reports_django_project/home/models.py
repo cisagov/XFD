@@ -39,7 +39,7 @@ class CIDRField(models.Field):
 class Users(models.Model):
     """Define Users model."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid1, db_default=RandomUUID())
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, db_default=RandomUUID())
     email = models.CharField(unique=True, max_length=64, blank=True, null=True)
     username = models.CharField(unique=True, max_length=64, blank=True, null=True)
     admin = models.IntegerField(blank=True, null=True)
@@ -70,7 +70,7 @@ class Alerts(models.Model):
     """Define Alerts model."""
 
     alerts_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     alert_name = models.TextField(blank=True, null=True)
     content = models.TextField(blank=True, null=True)
@@ -106,7 +106,7 @@ class Alias(models.Model):
     """Define Alias model."""
 
     alias_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.ForeignKey(
         "Organizations", on_delete=models.CASCADE, db_column="organizations_uid"
@@ -134,7 +134,7 @@ class AssetHeaders(models.Model):
     field_id = models.UUIDField(
         db_column="_id",
         primary_key=True,
-        default=uuid.uuid1,
+        default=uuid.uuid4,
         db_default=RandomUUID(),
     )  # Field renamed because it started with '_'.
     organizations_uid = models.UUIDField()
@@ -276,7 +276,7 @@ class Cidrs(models.Model):
     """Define Cidrs model."""
 
     cidr_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     network = CIDRField()
     organizations_uid = models.ForeignKey(
@@ -315,7 +315,7 @@ class CredentialBreaches(models.Model):
     """Define CredentialBreaches model."""
 
     credential_breaches_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     breach_name = models.TextField(unique=True)
     description = models.TextField(blank=True, null=True)
@@ -347,7 +347,7 @@ class CredentialExposures(models.Model):
     """Define CredentialExposures model."""
 
     credential_exposures_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     email = models.TextField()
     organizations_uid = models.ForeignKey(
@@ -390,7 +390,7 @@ class CveInfo(models.Model):
     """Define CveInfo model."""
 
     cve_uuid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     cve_name = models.TextField(unique=True, blank=True, null=True)
     cvss_2_0 = models.DecimalField(
@@ -420,7 +420,7 @@ class CyhyContacts(models.Model):
     field_id = models.UUIDField(
         db_column="_id",
         primary_key=True,
-        default=uuid.uuid1,
+        default=uuid.uuid4,
         db_default=RandomUUID(),
     )  # Field renamed because it started with '_'.
     org_id = models.TextField()
@@ -450,7 +450,7 @@ class CyhyDbAssets(models.Model):
     field_id = models.UUIDField(
         db_column="_id",
         primary_key=True,
-        default=uuid.uuid1,
+        default=uuid.uuid4,
         db_default=RandomUUID(),
     )  # Field renamed because it started with '_'.
     org_id = models.TextField(blank=True, null=True)
@@ -478,7 +478,7 @@ class CyhyPortScans(models.Model):
     """Define CyhyPortScans model."""
 
     cyhy_port_scans_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.ForeignKey(
         "Organizations", models.DO_NOTHING, db_column="organizations_uid"
@@ -523,7 +523,7 @@ class DataSource(models.Model):
     """Define DataSource model."""
 
     data_source_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     name = models.TextField()
     description = models.TextField()
@@ -608,7 +608,7 @@ class DNSMonitorDomainMap(models.Model):
     """Define dnsmonitor_domain_map model."""
 
     dnsmonitor_domain_map_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     domain = models.TextField(blank=True, null=True)
     organization = models.TextField(blank=True, null=True)
@@ -625,7 +625,7 @@ class DnsRecords(models.Model):
     """Define DnsRecords model."""
 
     dns_record_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     domain_name = models.TextField(blank=True, null=True)
     domain_type = models.TextField(blank=True, null=True)
@@ -717,7 +717,7 @@ class DomainAlerts(models.Model):
     """Define DomainAlerts model."""
 
     domain_alert_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     sub_domain_uid = models.ForeignKey(
         "SubDomains", on_delete=models.CASCADE, db_column="sub_domain_uid"
@@ -751,7 +751,7 @@ class DomainPermutations(models.Model):
     """Define DomainPermutations model."""
 
     suspected_domain_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.ForeignKey(
         "Organizations", on_delete=models.CASCADE, db_column="organizations_uid"
@@ -798,7 +798,7 @@ class FlareEvents(models.Model):
     """Define FlareEvents model."""
 
     flare_events_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.ForeignKey(
         "Organizations", on_delete=models.CASCADE, db_column="organizations_uid"
@@ -843,7 +843,7 @@ class FlareEventTypes(models.Model):
     """Flare event type definitions used in dark-web report exports."""
 
     flare_event_type_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     event_type = models.TextField(unique=True)
     definition = models.TextField()
@@ -860,7 +860,7 @@ class DotgovDomains(models.Model):
     """Define DotgovDomains model."""
 
     dotgov_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     domain_name = models.TextField(unique=True)
     domain_type = models.TextField(blank=True, null=True)
@@ -906,7 +906,7 @@ class IpsSubs(models.Model):
     """Define IpsSubs model."""
 
     ips_subs_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     ip_hash = models.ForeignKey(Ips, on_delete=models.CASCADE, db_column="ip_hash")
     sub_domain_uid = models.ForeignKey(
@@ -933,7 +933,7 @@ class Mentions(models.Model):
     """Define Mentions model."""
 
     mentions_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     category = models.TextField(blank=True, null=True)
     collection_date = models.TextField(blank=True, null=True)
@@ -990,7 +990,7 @@ class OrgType(models.Model):
     """Define OrgType model."""
 
     org_type_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     org_type = models.TextField(blank=True, null=True)
 
@@ -1006,7 +1006,7 @@ class Organizations(models.Model):
 
     organizations_uid = models.UUIDField(
         primary_key=True,
-        default=uuid.uuid1,
+        default=uuid.uuid4,
         db_default=RandomUUID(),
     )
     name = models.TextField()
@@ -1068,7 +1068,7 @@ class PshttResults(models.Model):
     """Define PshttResults model."""
 
     pshtt_results_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.ForeignKey(
         "Organizations", on_delete=models.CASCADE, db_column="organizations_uid"
@@ -1165,9 +1165,7 @@ class PshttResults(models.Model):
 class VwPshttDomainsToRun(models.Model):
     """Define VwPshttDomainsToRun model."""
 
-    sub_domain_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    sub_domain_uid = models.UUIDField(primary_key=True)
     sub_domain = models.TextField(blank=True, null=True)
     organizations_uid = models.UUIDField()
     name = models.TextField(blank=True, null=True)
@@ -1183,7 +1181,7 @@ class ReportSummaryStats(models.Model):
     """Define ReportSummaryStats model."""
 
     report_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.ForeignKey(
         Organizations, on_delete=models.CASCADE, db_column="organizations_uid"
@@ -1234,7 +1232,7 @@ class RootDomains(models.Model):
     """Define RootDomains model."""
 
     root_domain_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.ForeignKey(
         Organizations, on_delete=models.CASCADE, db_column="organizations_uid"
@@ -1263,7 +1261,7 @@ class TeamMembers(models.Model):
     """Define TeamMembers model."""
 
     team_member_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     team_member_fname = models.TextField()
     team_member_lname = models.TextField()
@@ -1284,7 +1282,7 @@ class Sectors(models.Model):
     """Define Sectors model."""
 
     sector_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     id = models.TextField(blank=True, null=True, unique=True)
     acronym = models.TextField(blank=True, null=True)
@@ -1309,7 +1307,7 @@ class SectorsOrgs(models.Model):
     """Define SectorsOrgs model."""
 
     sector_org_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     sector_uid = models.UUIDField(blank=True, null=True)
     organizations_uid = models.UUIDField(blank=True, null=True)
@@ -1333,7 +1331,7 @@ class ShodanAssets(models.Model):
     """Define ShodanAssets model."""
 
     shodan_asset_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.ForeignKey(
         Organizations, on_delete=models.CASCADE, db_column="organizations_uid"
@@ -1375,7 +1373,7 @@ class ShodanInsecureProtocolsUnverifiedVulns(models.Model):
     """Define ShodanInsecureProtocolsUnverifiedVulns model."""
 
     insecure_product_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.ForeignKey(
         Organizations, on_delete=models.CASCADE, db_column="organizations_uid"
@@ -1412,7 +1410,7 @@ class ShodanInsecureProtocolsUnverifiedVulns(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["organizations_uid", "ip", "port", "protocol", "timestamp"],
-                name="shodan_insecure_protocols_unverified_vulns_organizations_uid_ip_port_protocol_timestamp_key",
+                name="shodan_insec_proto_unver_vulns_org_uid_ip_port_proto_ts_key",
             )
         ]
 
@@ -1421,7 +1419,7 @@ class ShodanVulns(models.Model):
     """Define ShodanVulns model."""
 
     shodan_vuln_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.ForeignKey(
         Organizations, on_delete=models.CASCADE, db_column="organizations_uid"
@@ -1488,7 +1486,7 @@ class SubDomains(models.Model):
     """Define SubDomains model."""
 
     sub_domain_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     sub_domain = models.TextField()
     root_domain_uid = models.ForeignKey(
@@ -1527,7 +1525,7 @@ class TopCves(models.Model):
     """Define TopCves model."""
 
     top_cves_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     cve_id = models.TextField(blank=True, null=True)
     dynamic_rating = models.TextField(blank=True, null=True)
@@ -1554,7 +1552,7 @@ class TopCvesShodan(models.Model):
     """Shodan EPSS-ranked CVEs used by Flare dark-web report tables."""
 
     top_cves_shodan_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     cve_id = models.TextField()
     epss_score = models.DecimalField(
@@ -1584,7 +1582,7 @@ class TopicTotals(models.Model):
     """Define TopicTotals model."""
 
     cound_uuid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     organizations_uid = models.UUIDField()
     content_count = models.IntegerField()
@@ -1603,7 +1601,7 @@ class UniqueSoftware(models.Model):
     field_id = models.UUIDField(
         db_column="_id",
         primary_key=True,
-        default=uuid.uuid1,
+        default=uuid.uuid4,
         db_default=RandomUUID(),
     )  # Field renamed because it started with '_'.
     software_name = models.TextField()
@@ -1621,7 +1619,7 @@ class WasTrackerCustomerdata(models.Model):
     customer_id = models.UUIDField(
         db_column="customer_id",
         primary_key=True,
-        default=uuid.uuid1,
+        default=uuid.uuid4,
         db_default=RandomUUID(),
     )
     tag = models.TextField()
@@ -1656,7 +1654,7 @@ class WebAssets(models.Model):
     """Define WebAssets model."""
 
     asset_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     asset_type = models.TextField()
     asset = models.TextField()
@@ -1690,7 +1688,7 @@ class WeeklyStatuses(models.Model):
     """Define WeeklyStatuses model."""
 
     weekly_status_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     user_status = models.TextField(blank=True)
     key_accomplishments = models.TextField(blank=True, null=True)
@@ -1734,9 +1732,7 @@ class WhoisxmlReverseDnsCache(models.Model):
 class VwBreachcompCredsbydate(models.Model):
     """Define VwBreachcompCredsbydate model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     mod_date = models.DateField(blank=True, null=True)
     no_password = models.BigIntegerField(blank=True, null=True)
     password_included = models.BigIntegerField(blank=True, null=True)
@@ -1751,9 +1747,7 @@ class VwBreachcompCredsbydate(models.Model):
 class VwDarkwebMentionsbydate(models.Model):
     """Define VwDarkwebMentionsbydate model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     date = models.DateField(blank=True, null=True)
     count = models.BigIntegerField(
         db_column="Count", blank=True, null=True
@@ -1769,9 +1763,7 @@ class VwDarkwebMentionsbydate(models.Model):
 class VwShodanvulnsSuspected(models.Model):
     """Define VwShodanvulnsSuspected model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     organization = models.TextField(blank=True, null=True)
     ip = models.TextField(blank=True, null=True)
     port = models.TextField(blank=True, null=True)
@@ -1802,9 +1794,7 @@ class VwShodanvulnsSuspected(models.Model):
 class VwShodanvulnsVerified(models.Model):
     """Define VwShodanvulnsVerified model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     organization = models.TextField(blank=True, null=True)
     ip = models.TextField(blank=True, null=True)
     port = models.TextField(blank=True, null=True)
@@ -1847,9 +1837,7 @@ class VwShodanvulnsVerified(models.Model):
 class VwBreachcompBreachdetails(models.Model):
     """Define VwBreachcompBreachdetails model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     breach_name = models.TextField(blank=True, null=True)
     mod_date = models.DateField(blank=True, null=True)
     description = models.TextField(blank=True, null=True)
@@ -1867,9 +1855,7 @@ class VwBreachcompBreachdetails(models.Model):
 class VwDarkwebSocmediaMostactposts(models.Model):
     """Define VwDarkwebSocmediaMostactposts model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     date = models.DateField(blank=True, null=True)
     title = models.TextField(
         db_column="Title", blank=True, null=True
@@ -1888,9 +1874,7 @@ class VwDarkwebSocmediaMostactposts(models.Model):
 class VwDarkwebMostactposts(models.Model):
     """Define VwDarkwebMostactposts model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     date = models.DateField(blank=True, null=True)
     title = models.TextField(
         db_column="Title", blank=True, null=True
@@ -1909,9 +1893,7 @@ class VwDarkwebMostactposts(models.Model):
 class VwDarkwebAssetalerts(models.Model):
     """Define VwDarkwebAssetalerts model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     date = models.DateField(blank=True, null=True)
     site = models.TextField(
         db_column="Site", blank=True, null=True
@@ -1933,9 +1915,7 @@ class VwDarkwebAssetalerts(models.Model):
 class VwDarkwebThreatactors(models.Model):
     """Define VwDarkwebThreatactors model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     date = models.DateField(blank=True, null=True)
     creator = models.TextField(
         db_column="Creator", blank=True, null=True
@@ -1954,9 +1934,7 @@ class VwDarkwebThreatactors(models.Model):
 class VwDarkwebPotentialthreats(models.Model):
     """Define VwDarkwebPotentialthreats model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     date = models.DateField(blank=True, null=True)
     site = models.TextField(
         db_column="Site", blank=True, null=True
@@ -1975,9 +1953,7 @@ class VwDarkwebPotentialthreats(models.Model):
 class VwDarkwebSites(models.Model):
     """Define VwDarkwebSites model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     date = models.DateField(blank=True, null=True)
     site = models.TextField(
         db_column="Site", blank=True, null=True
@@ -1993,9 +1969,7 @@ class VwDarkwebSites(models.Model):
 class VwDarkwebInviteonlymarkets(models.Model):
     """Define VwDarkwebInviteonlymarkets model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     date = models.DateField(blank=True, null=True)
     site = models.TextField(
         db_column="Site", blank=True, null=True
@@ -2011,9 +1985,7 @@ class VwDarkwebInviteonlymarkets(models.Model):
 class VwDarkwebTopcves(models.Model):
     """Define VwDarkwebTopcves model."""
 
-    top_cves_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    top_cves_uid = models.UUIDField(primary_key=True)
     cve_id = models.TextField(blank=True, null=True)
     dynamic_rating = models.TextField(blank=True, null=True)
     nvd_base_score = models.TextField(blank=True, null=True)
@@ -2031,9 +2003,7 @@ class VwDarkwebTopcves(models.Model):
 class VwCidrs(models.Model):
     """Define VwCidrs model."""
 
-    cidr_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    cidr_uid = models.UUIDField(primary_key=True)
     network = models.TextField(blank=True, null=True)  # This field type is a guess.
     organizations_uid = models.UUIDField(blank=True, null=True)
     data_source_uid = models.UUIDField(blank=True, null=True)
@@ -2049,9 +2019,7 @@ class VwCidrs(models.Model):
 class VwBreachcomp(models.Model):
     """Define VwBreachcomp model."""
 
-    credential_exposures_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    credential_exposures_uid = models.UUIDField(primary_key=True)
     email = models.TextField(blank=True, null=True)
     breach_name = models.TextField(blank=True, null=True)
     organizations_uid = models.UUIDField(blank=True, null=True)
@@ -2087,9 +2055,7 @@ class VwBreachcomp(models.Model):
 class VwOrgsTotalDomains(models.Model):
     """Define VwOrgsTotalDomains model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     cyhy_db_name = models.TextField(blank=True, null=True)
     num_root_domain = models.BigIntegerField(blank=True, null=True)
     num_sub_domain = models.BigIntegerField(blank=True, null=True)
@@ -2104,9 +2070,7 @@ class VwOrgsTotalDomains(models.Model):
 class VwOrgsContactInfo(models.Model):
     """Define VwOrgsContactInfo model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     cyhy_db_name = models.TextField(blank=True, null=True)
     agency_name = models.TextField(blank=True, null=True)
     contact_type = models.TextField(blank=True, null=True)
@@ -2125,9 +2089,7 @@ class VwOrgsContactInfo(models.Model):
 class VwOrgsTotalIps(models.Model):
     """Define VwOrgsTotalIps model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     cyhy_db_name = models.TextField(blank=True, null=True)
     num_ips = models.BigIntegerField(blank=True, null=True)
 
@@ -2142,7 +2104,7 @@ class MatVwOrgsAllIps(models.Model):
     """Define MatVwOrgsAllIps model."""
 
     organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     cyhy_db_name = models.TextField(blank=True, null=True)
     ip_addresses = ArrayField(
@@ -2159,9 +2121,7 @@ class MatVwOrgsAllIps(models.Model):
 class VwOrgsAttacksurface(models.Model):
     """Define VwOrgsAttacksurface model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     cyhy_db_name = models.TextField(blank=True, null=True)
     num_ports = models.BigIntegerField(blank=True, null=True)
     num_root_domain = models.BigIntegerField(blank=True, null=True)
@@ -2182,9 +2142,7 @@ class VwOrgsAttacksurface(models.Model):
 class VwOrgsTotalPorts(models.Model):
     """Define VwOrgsTotalPorts model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     cyhy_db_name = models.TextField(blank=True, null=True)
     num_ports = models.BigIntegerField(blank=True, null=True)
 
@@ -2245,9 +2203,7 @@ class VwPEScoreCheckNewCVE(models.Model):
 class VwDscoreVSCert(models.Model):
     """Define VwDscoreVSCert model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     num_ident_cert = models.BigIntegerField(blank=True, null=True)
     num_monitor_cert = models.BigIntegerField(blank=True, null=True)
@@ -2263,9 +2219,7 @@ class VwDscoreVSCert(models.Model):
 class VwDscoreVSMail(models.Model):
     """Define VwDscoreVSMail model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     num_valid_dmarc = models.BigIntegerField(blank=True, null=True)
     num_valid_spf = models.BigIntegerField(blank=True, null=True)
@@ -2283,9 +2237,7 @@ class VwDscoreVSMail(models.Model):
 class VwDscorePEIp(models.Model):
     """Define VwDscorePEIp model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     num_ident_ip = models.BigIntegerField(blank=True, null=True)
     num_monitor_ip = models.BigIntegerField(blank=True, null=True)
@@ -2301,9 +2253,7 @@ class VwDscorePEIp(models.Model):
 class VwDscorePEDomain(models.Model):
     """Define VwDscorePEDomain model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     num_ident_domain = models.BigIntegerField(blank=True, null=True)
     num_monitor_domain = models.BigIntegerField(blank=True, null=True)
@@ -2319,9 +2269,7 @@ class VwDscorePEDomain(models.Model):
 class VwDscoreWASWebapp(models.Model):
     """Define VwDscoreWASWebapp model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     num_ident_webapp = models.BigIntegerField(blank=True, null=True)
     num_monitor_webapp = models.BigIntegerField(blank=True, null=True)
@@ -2338,9 +2286,7 @@ class VwDscoreWASWebapp(models.Model):
 class VwIscoreVSVuln(models.Model):
     """Define VwIscoreVSVuln model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     cve_name = models.CharField(blank=True, null=True, max_length=255)
     cvss_score = models.FloatField(blank=True, null=True)
@@ -2356,9 +2302,7 @@ class VwIscoreVSVuln(models.Model):
 class VwIscoreVSVulnPrev(models.Model):
     """Define VwIscoreVSVulnPrev model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     cve_name = models.CharField(blank=True, null=True, max_length=255)
     cvss_score = models.FloatField(blank=True, null=True)
@@ -2375,9 +2319,7 @@ class VwIscoreVSVulnPrev(models.Model):
 class VwIscorePEVuln(models.Model):
     """Define VwIscorePEVuln model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     date = models.DateField(blank=True, null=True)
     cve_name = models.CharField(blank=True, null=True, max_length=255)
@@ -2394,9 +2336,7 @@ class VwIscorePEVuln(models.Model):
 class VwIscorePECred(models.Model):
     """Define VwIscorePECred model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     date = models.DateField(blank=True, null=True)
     password_creds = models.BigIntegerField(blank=True, null=True)
@@ -2413,9 +2353,7 @@ class VwIscorePECred(models.Model):
 class VwIscorePEBreach(models.Model):
     """Define VwIscorePEBreach model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     date = models.DateField(blank=True, null=True)
     breach_count = models.BigIntegerField(blank=True, null=True)
@@ -2431,9 +2369,7 @@ class VwIscorePEBreach(models.Model):
 class VwIscorePEDarkweb(models.Model):
     """Define VwIscorePEDarkweb model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     alert_type = models.CharField(blank=True, null=True, max_length=255)
     date = models.DateField(blank=True, null=True)
@@ -2450,9 +2386,7 @@ class VwIscorePEDarkweb(models.Model):
 class VwIscorePEProtocol(models.Model):
     """Define VwIscorePEProtocol model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     port = models.CharField(blank=True, null=True, max_length=255)
     ip = models.CharField(blank=True, null=True, max_length=255)
@@ -2471,9 +2405,7 @@ class VwIscorePEProtocol(models.Model):
 class VwIscoreWASVuln(models.Model):
     """Define VwIscoreWASVuln model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     date = models.DateField(blank=True, null=True)
     cve_name = models.CharField(blank=True, null=True, max_length=255)
@@ -2491,9 +2423,7 @@ class VwIscoreWASVuln(models.Model):
 class VwIscoreWASVulnPrev(models.Model):
     """Define VwIscoreWASVulnPrev model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     parent_org_uid = models.UUIDField(blank=True, null=True)
     was_total_vulns_prev = models.BigIntegerField(blank=True, null=True)
     date = models.DateField(blank=True, null=True)
@@ -2510,7 +2440,7 @@ class CyhyKevs(models.Model):
     """Define CyhyKevs model."""
 
     cyhy_kevs_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     kev = models.CharField(blank=True, null=True, max_length=255)
     first_seen = models.DateField(blank=True, null=True)
@@ -2528,9 +2458,7 @@ class CyhyKevs(models.Model):
 class VwIscoreOrgsIpCounts(models.Model):
     """Define VwIscoreOrgsIpCounts model."""
 
-    organizations_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
-    )
+    organizations_uid = models.UUIDField(primary_key=True)
     cyhy_db_name = models.CharField(blank=True, null=True, max_length=255)
     ip_count = models.BigIntegerField(blank=True, null=True)
 
@@ -2545,7 +2473,7 @@ class XpanseBusinessUnits(models.Model):
     """Define XpanseBusinessUnits model."""
 
     xpanse_business_unit_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     entity_name = models.TextField(unique=True, blank=True, null=True)
     cyhy_db_name = models.ForeignKey(
@@ -2573,7 +2501,7 @@ class XpanseAssets(models.Model):
     """Define XpanseAssets model."""
 
     xpanse_asset_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     asm_id = models.TextField(unique=True, blank=False, null=False)
     asset_name = models.TextField(blank=True, null=True)
@@ -2629,7 +2557,7 @@ class XpanseCves(models.Model):
     xpanse_cve_uid = models.UUIDField(
         unique=True,
         primary_key=True,
-        default=uuid.uuid1,
+        default=uuid.uuid4,
         db_default=RandomUUID(),
     )
     cve_id = models.TextField(unique=True, blank=True, null=True)
@@ -2653,7 +2581,7 @@ class XpanseServices(models.Model):
     """Define XpanseServices model."""
 
     xpanse_service_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     service_id = models.TextField(unique=True, blank=True, null=True)
     service_name = models.TextField(blank=True, null=True)
@@ -2726,7 +2654,7 @@ class XpanseAlerts(models.Model):
     """Define XpanseAlerts model."""
 
     xpanse_alert_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     time_pulled_from_xpanse = models.DateTimeField(blank=True, null=True)
     alert_id = models.TextField(unique=True, blank=False, null=False)
@@ -2835,7 +2763,7 @@ class Cves(models.Model):
     """Define Cves model."""
 
     cve_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     cve_name = models.TextField(unique=True, blank=True, null=True)
     published_date = models.DateTimeField(blank=True, null=True)
@@ -2887,7 +2815,7 @@ class CpeVender(models.Model):
     """Define CpeVender model."""
 
     cpe_vender_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     vender_name = models.TextField(unique=True, blank=True, null=True)
 
@@ -2902,7 +2830,7 @@ class CpeProduct(models.Model):
     """Define CpeProduct model."""
 
     cpe_product_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     cpe_product_name = models.TextField(blank=True, null=True)
     version_number = models.TextField(blank=True, null=True)
@@ -2957,7 +2885,7 @@ class WasFindings(models.Model):
     """Define WasFindings model."""
 
     finding_uid = models.UUIDField(
-        primary_key=True, default=uuid.uuid1, db_default=RandomUUID()
+        primary_key=True, default=uuid.uuid4, db_default=RandomUUID()
     )
     finding_type = models.TextField(blank=True, null=True)
     webapp_id = models.IntegerField(blank=True, null=True)
@@ -3064,7 +2992,7 @@ class WasReport(models.Model):
 class Cve(models.Model):
     """Define Cve model."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid1, db_default=RandomUUID())
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, db_default=RandomUUID())
     name = models.TextField(unique=True, blank=True, null=True)
     publishedAt = models.DateTimeField(blank=True, null=True)
     modifiedAt = models.DateTimeField(blank=True, null=True)
