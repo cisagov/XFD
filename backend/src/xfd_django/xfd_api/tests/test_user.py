@@ -597,6 +597,67 @@ def test_register_approve_success(mock_email):
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+@patch("xfd_api.api_methods.user.send_registration_approved_email")
+def test_register_approve_completes_preapproved_user(mock_email):
+    """Final registration approval completes a previously saved organization role."""
+    mock_email.return_value = True
+    current_user = User.objects.create(
+        first_name="Admin",
+        last_name="User",
+        email="{}@crossfeed.cisa.gov".format(secrets.token_hex(4)),
+        user_type=UserType.GLOBAL_ADMIN,
+        region_id="region-1",
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+        invite_pending=False,
+        date_accepted_terms=datetime.now(),
+    )
+    user_to_approve = User.objects.create(
+        first_name="Pending",
+        last_name="User",
+        email="{}@example.com".format(secrets.token_hex(4)),
+        region_id="region-1",
+        invite_pending=True,
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+    )
+    organization = Organization.objects.create(
+        name="Virginia Organization {}".format(secrets.token_hex(4)),
+        acronym="VA{}".format(secrets.token_hex(4)),
+        root_domains=[],
+        ip_blocks=[],
+        is_passive=False,
+        state_name="Virginia",
+        region_id="3",
+    )
+    Role.objects.create(
+        user=user_to_approve,
+        organization=organization,
+        role="user",
+        approved=True,
+        approved_by=current_user,
+        created_by=current_user,
+    )
+
+    response = client.post(
+        "/users/{}/register/approve".format(user_to_approve.id),
+        json={"state": "Virginia", "organization_id": str(organization.id)},
+        headers={"Authorization": "Bearer {}".format(create_jwt_token(current_user))},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["already_approved"] is False
+    user_to_approve.refresh_from_db()
+    assert user_to_approve.invite_pending is False
+    assert user_to_approve.state == "Virginia"
+    assert user_to_approve.region_id == "3"
+    assert user_to_approve.date_approved is not None
+    assert user_to_approve.approved_by == current_user
+    assert user_to_approve.first_login is True
+    mock_email.assert_called_once()
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
 def test_register_approve_already_approved_returns_200_message():
     """Second approve returns 200 with already-approved body (no duplicate email)."""
     current_user = User.objects.create(
