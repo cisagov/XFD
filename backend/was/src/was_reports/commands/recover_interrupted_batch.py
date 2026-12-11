@@ -263,7 +263,7 @@ def inspect_qualys_reports(
             ("xml", interrupted_run.xml_report_id, interrupted_run.xml_report_status),
         ):
             if report_id is None:
-                if persisted_status == "CREATE_REQUESTED":
+                if persisted_status in {"CREATE_REQUESTED", "REPLACEMENT_REQUESTED"}:
                     raise ValueError(
                         "Run {} has uncertain {} creation without a report ID.".format(
                             interrupted_run.id, label

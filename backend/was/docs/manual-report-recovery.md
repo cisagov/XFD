@@ -8,6 +8,9 @@ of these resolved causes:
   password that the current existing-password validator now accepts.
 - `qualys-read-timeout`: report generation stopped on a safe Qualys read
   timeout, with no uncertain report-creation outcome.
+- `http-400`: Qualys definitively rejected the detail report creation request
+  with HTTP 400. No report was created. Use only after confirming in the Qualys
+  UI that no matching report exists for the affected run.
 
 Preview is the default and does not change data, generate reports, or send
 email:
@@ -81,6 +84,156 @@ run, tracker, and batch attempt are reconciled together. That command supports
 held **customer** delivery only. It does not reconcile standalone delivery or
 analyst summary and digest delivery.
 
+## Reconcile an uncertain Qualys report creation
+
+Use `reconcile-qualys-report` for a failed customer report run linked to a
+tracker row when Qualys creation was requested and the artifact has no saved
+Qualys ID. Run `make report-errors DAYS_BACK=7` to find the WAS report run ID.
+Use the run ID and failed artifact from the incident. `detail` selects the
+detail PDF and `xml` selects the XML report. The tracker ID and the remote
+Qualys report ID identify different records.
+
+The Make target runs the command inside the WAS reporting image. Deploy the
+approved revision containing the target and its matching image before running
+it on the operator host. For a locally built image, use `make build` from
+`backend/was` at that revision.
+
+From `backend/was`, preview one run and artifact at a time. Replace `123`
+with the affected WAS report run ID.
+
+```bash
+make reconcile-qualys-report REPORT_RUN_ID=123 ARTIFACT=detail
+```
+
+Preview reads the run and searches Qualys for its exact report name and
+format. If the search returns one match, verify the target and attach its ID
+to the existing run.
+
+```bash
+make reconcile-qualys-report REPORT_RUN_ID=123 ARTIFACT=detail APPLY=1
+```
+
+**If preview returns zero matches**, check the Qualys report inventory before
+authorizing a replacement. WAS submits a template ID for both artifacts.
+Qualys documents that templated reports take the template's name and can
+therefore be absent from a search for the run-specific name. A recently
+created report can also take time to appear in search.
+[Qualys Web Application Report](https://docs.qualys.com/en/was/api/report_creation/webapp_report.htm)
+
+Review reports created around the original attempt under the detail PDF or
+XML template name. Compare the format, creation time, owner, and target tag
+against the failed run. If any report could belong to it, stop and record
+the WAS run ID, candidate Qualys IDs, and supporting details for escalation.
+Leave the replacement unapproved. The command attaches only a unique
+run-specific name and format match.
+
+Once the reconciliation window has elapsed since the run failed and the
+inventory review found no plausible original, an operator can authorize one
+replacement for that artifact.
+
+```bash
+make reconcile-qualys-report REPORT_RUN_ID=123 ARTIFACT=detail APPLY=1 REPLACEMENT_CONFIRM=REPLACE
+```
+
+The window uses `WAS_QUALYS_CREATE_RECONCILE_TIMEOUT_SECONDS` (default 30
+minutes). Multiple matches, an incomplete search, or a search error require
+investigation. If a replacement request is interrupted or its outcome is
+unknown, preview the same run and artifact again. When one exact match becomes
+visible, use `APPLY=1` to attach it. If the search is empty, repeat the
+template-name inventory review around the replacement attempt. The command
+consumes replacement authorization before the request, so another invocation
+cannot submit a second replacement.
+If a match never appears, preserve the run ID and Qualys evidence for escalation.
+
+Successful reconciliation ends with the Qualys ID attached. Generation, upload,
+and email are separate operator actions.
+
+## Retry runs with a definitive Qualys creation failure
+
+When Qualys definitively rejected the detail report creation (HTTP 400, HTTP
+401, or a cancelled connection) and the operator has confirmed in the Qualys UI
+that no matching report exists, `resume-reconciled-reports` can reset those runs
+and retry generation from scratch. This path clears `qualys_detail_report_status`
+and `qualys_xml_report_status` so the generator can claim new Qualys reports.
+
+It applies to runs where:
+
+- `qualys_detail_report_status` is `CREATE_REQUESTED` with no ID attached
+- the XML artifact was never attempted (`qualys_xml_report_status` is null)
+- the error is not the uncertain-creation type (which requires
+  `reconcile-qualys-report` first)
+
+Run `make report-errors DAYS_BACK=7` to find the affected WAS report run IDs.
+Confirm in the Qualys UI that no reports exist for each run before applying.
+
+Preview:
+
+```bash
+make resume-reconciled-reports REPORT_RUN_IDS="101,102"
+```
+
+Preview prints eligible runs with the note `(verify no Qualys report exists
+before applying)` to distinguish them from reconciled runs. Confirm every result
+before applying.
+
+```bash
+make resume-reconciled-reports REPORT_RUN_IDS="101,102" APPLY=1 RESUME_CONFIRM=RESUME
+```
+
+For runs whose error was specifically HTTP 400, `recover-manual-reports` with
+`RECOVERY_CAUSE=http-400` is an equivalent alternative that takes tracker IDs
+instead of run IDs:
+
+```bash
+make recover-manual-reports \
+  MANUAL_TRACKER_IDS="123,456" \
+  RECOVERY_CAUSE="http-400" \
+  DAYS_BACK=7 \
+  APPLY=1 \
+  RECOVERY_CONFIRM=RECOVER
+```
+
+The `resume-reconciled-reports` path handles HTTP 400, HTTP 401, and
+OperationCancelledError failures in one command. Use `recover-manual-reports`
+only when tracker IDs are more convenient than run IDs or the cause is
+specifically HTTP 400.
+
+## Resume reports after reconciliation
+
+Once both the detail and XML artifacts are reconciled with `APPLY=1` for the
+same run, use `resume-reconciled-reports` to atomically reset the run and drive
+end-to-end generation and delivery.
+
+Preview the eligible runs before applying. Replace `101,102` with the affected
+run IDs from the reconcile preview output.
+
+```bash
+make resume-reconciled-reports REPORT_RUN_IDS="101,102"
+```
+
+Preview prints each run's eligibility status, tracker ID, and tag. A run is
+blocked if either Qualys ID is still missing, the run is no longer failed, the
+tracker is already sent, or another run is active for the same tag. Confirm
+every result before applying.
+
+```bash
+make resume-reconciled-reports REPORT_RUN_IDS="101,102" APPLY=1 RESUME_CONFIRM=RESUME
+```
+
+Apply atomically resets each eligible run, then drives report generation,
+S3 archival, and customer email delivery in a single pass. The run is reset to
+running with a new generation lease. Generation finds the existing Qualys report
+IDs from the reconciliation step and proceeds directly to polling and download
+without re-creating the report.
+
+If any run's state changes between preview and apply, the command stops before
+any reset and exits with a nonzero status. Preview again to confirm current
+state before retrying.
+
+A successful apply prints a summary of candidates selected, reports generated,
+emails sent, and failures. Check the logs under `local-output/logs/` to review
+the structured output for each run.
+
 ## Unsupported recovery paths
 
 The repository does not provide a safe automated recovery command for these
@@ -90,7 +243,8 @@ states:
   run even when previous failures are included.
 - A held analyst-purpose report delivery, batch summary, or assignee digest
   delivery.
-- An uncertain Qualys report-creation outcome.
+- An uncertain Qualys create for a run outside the tracker-backed customer
+  workflow described above.
 - A partially completed Qualys web-application deletion.
 - Target-removal or deletion reconciliation after the production tracker has
   recorded manual follow-up.

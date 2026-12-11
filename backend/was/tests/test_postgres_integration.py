@@ -2,19 +2,22 @@
 
 # Standard Python Libraries
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import date
 import os
 from pathlib import Path
 import tempfile
 from threading import Barrier, Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 # Third-Party Libraries
 from openpyxl import Workbook
 import psycopg2
 from psycopg2 import sql
+from requests.exceptions import ReadTimeout
+from was_reports.commands import reconcile_qualys_report
 from was_reports.data import (
     manual_recovery,
     report_runs,
@@ -257,6 +260,94 @@ class PostgresIntegrationTests(unittest.TestCase):
             results = list(executor.map(lambda unused: insert(), range(2)))
         self.assertEqual(results[0], results[1])
         self.assertNotEqual(results[0], self.tracker_row("next"))
+
+    def test_two_operators_can_only_submit_one_qualys_replacement(self) -> None:
+        """Race two empty searches, lose the create response, then recover the same run."""
+        tracker_id = self.tracker_row("stuck")
+        self.tracker_row("later-scan")
+        with self.connection, self.connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO was_report_runs
+                   (source_tracker_id, stakeholder_tag, status, error_message, completed_at,
+                    qualys_detail_report_status, qualys_xml_report_id)
+                   VALUES (%s, 'TEST', 'failed', 'QualysReportCreationUncertainError',
+                           NOW() - INTERVAL '1 day', 'CREATE_REQUESTED', '100')
+                   RETURNING id""",
+                (tracker_id,),
+            )
+            run_id = cursor.fetchone()[0]
+        empty_search = (
+            "<ServiceResponse><responseCode>SUCCESS</responseCode>"
+            "<count>0</count><isDone>true</isDone></ServiceResponse>"
+        )
+        searches = Barrier(2)
+        create = Mock(side_effect=ReadTimeout("Dropped response"))
+
+        def respond(request):
+            """Release both operators after they have read the same unclaimed state."""
+            if request.endpoint == "/search/was/report":
+                searches.wait(timeout=10)
+                return empty_search
+            if request.endpoint == "search/am/tag":
+                return (
+                    "<ServiceResponse><responseCode>SUCCESS</responseCode><count>1</count>"
+                    "<data><Tag><name>TEST</name><id>17</id></Tag></data></ServiceResponse>"
+                )
+            self.assertEqual(request.endpoint, "/create/was/report")
+            return create(request)
+
+        client = Mock()
+        client.request.side_effect = respond
+        resources = Path(__file__).resolve().parents[1] / "src/was_reports/resources"
+
+        def apply_replacement():
+            """Use a separate PostgreSQL session for each simulated operator."""
+            with closing(self.connect()) as operator_connection:
+                try:
+                    reconcile_qualys_report.reconcile(
+                        operator_connection,
+                        client,
+                        run_id,
+                        "detail",
+                        apply=True,
+                        replace=True,
+                        resource_root=resources,
+                    )
+                except (ValueError, ReadTimeout) as error:
+                    return type(error)
+            self.fail("Neither operator should have received a replacement ID.")
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            operators = [executor.submit(apply_replacement) for unused in range(2)]
+            self.assertCountEqual(
+                [operator.result(timeout=20) for operator in operators],
+                [ReadTimeout, ValueError],
+            )
+        create.assert_called_once()
+        self.assertIsNone(
+            report_runs.retry_failed_report_run_for_tracker(tracker_id, self.connection)
+        )
+        client.request.side_effect = None
+        client.request.return_value = empty_search
+        with self.assertRaisesRegex(ValueError, "already requested"):
+            reconcile_qualys_report.reconcile(
+                self.connection, client, run_id, "detail", apply=True, replace=True
+            )
+        client.request.return_value = (
+            "<ServiceResponse><responseCode>SUCCESS</responseCode><count>1</count>"
+            f"<data><Report><id>219</id><name>WAS-TEST-RUN-{run_id}-DETAIL</name>"
+            "<format>PDF</format></Report></data><isDone>true</isDone></ServiceResponse>"
+        )
+        reconcile_qualys_report.reconcile(
+            self.connection, client, run_id, "detail", apply=True
+        )
+        resumed = report_runs.retry_failed_report_run_for_tracker(
+            tracker_id, self.connection
+        )
+        self.assertIsNotNone(resumed)
+        self.assertEqual(resumed.id, run_id)
+        state = report_runs.get_qualys_report_polling_state(run_id, self.connection)
+        self.assertEqual((state.detail_report_id, state.xml_report_id), ("219", "100"))
 
     def test_tracker_import_and_writer_use_one_lock_order(self) -> None:
         """A same-tag import and writer complete without a table/advisory deadlock."""

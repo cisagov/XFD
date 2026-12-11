@@ -50,6 +50,8 @@ setup(
             "was-report-standalone=was_reports.commands.standalone_cli:main",
             "was-reconcile-delivery="
             "was_reports.commands.reconcile_email_delivery:main",
+            "was-resume-reconciled="
+            "was_reports.commands.resume_reconciled_reports:main",
             "was-reports=was_reports.commands.report_generator:main",
             "was-export-xml=was_reports.commands.xml_export_cli:main",
             "was-inventory=was_reports.commands.inventory_cli:main",
