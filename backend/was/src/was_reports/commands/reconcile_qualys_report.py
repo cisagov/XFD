@@ -10,7 +10,7 @@ import sys
 from typing import Sequence
 
 # Third-Party Libraries
-from lxml.etree import XMLSyntaxError
+from lxml.etree import XMLSyntaxError  # nosec B410
 from psycopg2 import Error as DatabaseError
 from psycopg2.extensions import connection
 from requests import RequestException

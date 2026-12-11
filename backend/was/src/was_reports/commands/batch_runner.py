@@ -461,7 +461,8 @@ def run_recent_scan_reports(
     days_back: int | None = None,
     analyst_batch_id: str | None = None,
     recovery_causes: dict[int, str] | None = None,
-    pre_claimed_candidates: list[tuple[TrackerReportCandidate, ReportRun]] | None = None,
+    pre_claimed_candidates: list[tuple[TrackerReportCandidate, ReportRun]]
+    | None = None,
 ) -> BatchExecutionSummary:
     """Generate and deliver reports for recent tracker rows with delivery gaps.
 
@@ -474,7 +475,9 @@ def run_recent_scan_reports(
     capacity_continuation = False
     if pre_claimed_candidates is not None:
         candidates = [candidate for candidate, _ in pre_claimed_candidates]
-        pre_claimed_map = {candidate.id: run for candidate, run in pre_claimed_candidates}
+        pre_claimed_map = {
+            candidate.id: run for candidate, run in pre_claimed_candidates
+        }
     else:
         tracker_scope = capacity_tracker_ids()
         candidates = list_ready_report_candidates_from_db(
