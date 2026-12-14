@@ -431,7 +431,7 @@ def start_fargate_tasks(
         }
         if scan_name == "db_backup":
             # db_backup needs extra storage for backup files
-            overrides["emphemeralStorage"] = {"sizeInGiB": 50}
+            overrides["ephemeralStorage"] = {"sizeInGiB": 50}
         response = ecs_client.run_task(
             cluster=cluster,
             taskDefinition=task_definition,

@@ -10,6 +10,7 @@ from unittest.mock import call, patch
 
 # Third-Party Libraries
 from botocore.exceptions import ClientError
+from pe import peScanController
 from pe_source.db_backup import db_backup
 
 
@@ -156,6 +157,40 @@ class DumpCommandTests(unittest.TestCase):
         self.assertTrue(result)
         mock_locate_executable.assert_called_once_with("pg_dumpall")
 
+    @patch.object(db_backup.subprocess, "run")
+    def test_run_dump_cmd_logs_stderr_and_reraises(self, mock_run):
+        """Log the dump diagnostic and preserve the original exception."""
+        command = ["/usr/bin/pg_dump", "--dbname", "pe"]
+        diagnostic = "pg_dump: error: No space left on device"
+        failure = db_backup.subprocess.CalledProcessError(1, command)
+
+        def fail_dump(_command, *, stderr, **_kwargs):
+            stderr.write(f"{diagnostic}\n".encode())
+            raise failure
+
+        mock_run.side_effect = fail_dump
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            backup_folder = Path(temporary_directory)
+            error_file = backup_folder / "pg_dump_stderr.txt"
+
+            with (
+                self.assertLogs(db_backup.LOGGER, level="ERROR") as logs,
+                self.assertRaises(db_backup.subprocess.CalledProcessError) as raised,
+            ):
+                db_backup.run_dump_cmd(
+                    command,
+                    backup_folder / "pedb_dump.sql",
+                    error_file,
+                    {},
+                )
+
+            self.assertEqual(error_file.read_text(encoding="utf-8"), f"{diagnostic}\n")
+
+        self.assertIs(raised.exception, failure)
+        self.assertIn("pg_dump exited with status 1", "\n".join(logs.output))
+        self.assertIn(diagnostic, "\n".join(logs.output))
+
 
 class S3UploadTests(unittest.TestCase):
     """Verify S3 backup uploads."""
@@ -272,6 +307,40 @@ class RunDatabaseBackupTests(unittest.TestCase):
 
         mock_create_backup_files.assert_called_once()
         mock_upload.assert_not_called()
+
+
+class BackupFargateStorageTests(unittest.TestCase):
+    """Verify the Fargate storage override for database backups."""
+
+    @patch.dict(
+        os.environ,
+        {
+            "PE_FARGATE_CLUSTER_NAME": "test-cluster",
+            "PE_FARGATE_TASK_DEFINITION_NAME": "test-task",
+            "FARGATE_SG_ID": "sg-test",
+            "FARGATE_SUBNET_ID": "subnet-test",
+        },
+    )
+    @patch.object(peScanController, "queue_url_for_scan", return_value="test-queue")
+    @patch.object(peScanController.boto3, "client")
+    def test_only_db_backup_requests_50_gib(self, mock_client, _mock_queue_url):
+        """Set 50 GiB for db_backup and use the task default for dnsmonitor."""
+        run_task = mock_client.return_value.run_task
+        run_task.return_value = {"tasks": [{"taskArn": "test-task-arn"}]}
+
+        peScanController.start_fargate_tasks(
+            [
+                {"scan": "db_backup", "count": 1},
+                {"scan": "dnsmonitor", "count": 1},
+            ]
+        )
+
+        self.assertEqual(run_task.call_count, 2)
+        backup_overrides = run_task.call_args_list[0].kwargs["overrides"]
+        dnsmonitor_overrides = run_task.call_args_list[1].kwargs["overrides"]
+
+        self.assertEqual(backup_overrides["ephemeralStorage"], {"sizeInGiB": 50})
+        self.assertNotIn("ephemeralStorage", dnsmonitor_overrides)
 
 
 if __name__ == "__main__":
