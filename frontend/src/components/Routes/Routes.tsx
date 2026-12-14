@@ -12,7 +12,7 @@ import { ROUTES } from '@/constants/routes';
 import {
   AdminTools,
   AuthLogin,
-  Domain,
+  DomainDetails,
   Domains,
   RegionUsers,
   Organization,
@@ -45,7 +45,7 @@ export const Routes: React.FC = () => {
       />
       <RouteGuard
         path={ROUTES.DOMAIN}
-        component={Domain}
+        component={DomainDetails}
         permissions={['globalView', 'regionalAdmin', 'standard']}
       />
       <RouteGuard path={ROUTES.DOMAINS} component={Domains} />

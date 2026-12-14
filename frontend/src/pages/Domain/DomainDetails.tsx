@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useHistory } from 'react-router-dom';
+import { useHistory, useParams } from 'react-router-dom';
 
 // Material-UI Components
 import Accordion from '@mui/material/Accordion';
@@ -141,10 +141,6 @@ const StyledPaper = styled(Paper)(({ theme }) => ({
   }
 }));
 
-interface Props {
-  domainId: string;
-}
-
 export const generateWebpageTree = (pages: Webpage[]) => {
   const tree: any = {};
   for (const page of pages) {
@@ -163,8 +159,8 @@ export const generateWebpageTree = (pages: Webpage[]) => {
   return tree;
 };
 
-export const DomainDetails: React.FC<Props> = (props) => {
-  const { domainId } = props;
+export const DomainDetails: React.FC = () => {
+  const { domainId } = useParams<any>();
   const { getDomain } = useDomainApi(false);
   const { user } = useAuthContext();
   const [domain, setDomain] = useState<Domain>();
