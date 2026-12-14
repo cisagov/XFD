@@ -1,6 +1,5 @@
 $theme-show-notifications: false;
 $project-font-type-tokens: ();
-$base-dark: #333333;
 $base-lightest: #f4f4f4;
 
 @import '@trussworks/react-uswds/lib/index.css';
@@ -13,11 +12,4 @@ body {
 
 body > iframe {
   display: none;
-}
-
-// Used in styleWarning.ts
-.warning_logo {
-  margin: auto;
-  width: 50%;
-  text-align: center;
 }
