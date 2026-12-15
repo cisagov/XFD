@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from was_reports.reporting.report_model import (
+    Attachment,
     ChartPaths,
     CoverPageData,
     ReportCardData,
@@ -29,6 +30,54 @@ def test_generate_sample_pdf():
     org_name = "Department of Homeland Security"
     report_date = "15 Dec 2026"
     name_width = compute_name_width_cm(org_name)
+
+    # Create sample attachments
+    sample_attachments = [
+        Attachment(
+            title="Findings List",
+            filename="vulnerability-list-DHS.csv",
+            file_path=asset_dir / "assets" / "owasp_graph.png",
+            description="Complete list of all findings with details",
+        ),
+        Attachment(
+            title="Vulns by Webapp and Severity",
+            filename="vulns-by-webapp-DHS.csv",
+            file_path=asset_dir / "assets" / "owasp_graph.png",
+            description="Vulnerability counts by application and severity level",
+        ),
+        Attachment(
+            title="Links Crawled",
+            filename="links-crawled-DHS.csv",
+            file_path=asset_dir / "assets" / "owasp_graph.png",
+            description="All URLs discovered during scanning",
+        ),
+        Attachment(
+            title="Links Rejected",
+            filename="rejected-links-DHS.csv",
+            file_path=asset_dir / "assets" / "owasp_graph.png",
+            description="URLs rejected during scanning",
+        ),
+        Attachment(
+            title="SSN, Credit Cards, and Emails",
+            filename="ssn-and-cc-found-DHS.csv",
+            file_path=asset_dir / "assets" / "owasp_graph.png",
+            description="Sensitive data findings (if any)",
+        ),
+        Attachment(
+            title="Information Gathered List",
+            filename="information-gathered-list-DHS.csv",
+            file_path=asset_dir / "assets" / "owasp_graph.png",
+            description="Non-vulnerability information discovered",
+        ),
+    ]
+
+    # Sample Details PDF (included because num_apps < 35)
+    sample_detail_pdf = Attachment(
+        title="Details PDF",
+        filename="details-DHS.pdf",
+        file_path=asset_dir / "assets" / "owasp_graph.png",
+        description="Full vulnerability details from Qualys",
+    )
 
     # Create model with sample data
     model = WasReportModel(
@@ -51,6 +100,8 @@ def test_generate_sample_pdf():
             severity_table=asset_dir / "assets" / "owasp_graph.png",
             owasp_graph=asset_dir / "assets" / "owasp_graph.png",
         ),
+        attachments=sample_attachments,
+        detail_pdf=sample_detail_pdf,
         asset_dir=asset_dir,
     )
 
