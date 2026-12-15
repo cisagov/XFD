@@ -31,7 +31,7 @@ METRIC_AMBER = HexColor(styles.METRIC_AMBER)
 
 def register_fonts(asset_directory: Path) -> None:
     """Register Franklin Gothic font family with ReportLab."""
-    font_dir = asset_directory / "fonts"
+    font_dir = asset_directory / "assets" / "fonts"
     for face_name, filename in (
         ("FranklinGothic", styles.FONT_FILES["regular"]),
         ("FranklinGothic-Bold", styles.FONT_FILES["bold"]),
@@ -79,13 +79,13 @@ def _draw_page_number(canvas, doc) -> None:
 
 def _on_cover_page(canvas, doc) -> None:
     """Render cover page background."""
-    bg = str(doc.asset_directory / "CoverPage_Template.pdf")
+    bg = str(doc.asset_directory / "assets" / "CoverPage_Template.pdf")
     _draw_pdf_background(canvas, bg)
 
 
 def _on_toc_page(canvas, doc) -> None:
     """Render TOC page background and page number."""
-    bg = str(doc.asset_directory / "TOC.pdf")
+    bg = str(doc.asset_directory / "assets" / "TOC.pdf")
     _draw_pdf_background(canvas, bg)
     _draw_page_number(canvas, doc)
 
