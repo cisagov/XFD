@@ -143,6 +143,7 @@ def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
         Path to generated PDF file
     """
     from reportlab.platypus import Spacer
+    from was_reports.reporting import cover_renderer
 
     # Register fonts
     register_fonts(asset_directory)
@@ -150,8 +151,13 @@ def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
     # Create document template
     doc = WasDocTemplate(filename, asset_directory)
 
-    # Build story (placeholder for now - sections will add content)
-    story = [Spacer(1, 0.5 * inch)]
+    # Build story with sections
+    story = []
+
+    # Cover page
+    cover_renderer.render_cover_page(story, model)
+
+    # TODO: Add more sections (TOC, introduction, methodology, report card, attachments)
 
     # Build PDF
     doc.build(story)
