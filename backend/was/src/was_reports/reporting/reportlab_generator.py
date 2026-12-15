@@ -147,6 +147,7 @@ def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
     from was_reports.reporting import toc_renderer
     from was_reports.reporting import intro_renderer
     from was_reports.reporting import methodology_renderer
+    from was_reports.reporting import reportcard_renderer
 
     # Register fonts
     register_fonts(asset_directory)
@@ -169,7 +170,10 @@ def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
     # Methodology section
     methodology_renderer.render_methodology_section(story, model)
 
-    # TODO: Add more sections (report card, attachments)
+    # Report card with metrics and charts
+    reportcard_renderer.render_reportcard_section(story, model)
+
+    # TODO: Add attachments section
 
     # Build PDF
     doc.build(story)
