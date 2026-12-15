@@ -823,6 +823,50 @@ class StreamingReportTests(unittest.TestCase):
                 "vulnerability-list-CUSTOMER.csv",
             )
 
+    def test_qid_definition_uses_cvss_v3_base_when_legacy_field_is_na(self) -> None:
+        """Return CVSS_V3/BASE in the vulnerability CSV when Qualys sets CVSS_BASE to NA."""
+        with tempfile.TemporaryDirectory() as directory:
+            base_directory = Path(directory)
+            xml_path = base_directory / "report.xml"
+            assets = base_directory / "assets"
+            _write_complete_report(xml_path)
+            root = etree.fromstring(xml_path.read_bytes())
+            glossary_qid = root.find("./GLOSSARY/QID_LIST/QID[QID='1001']")
+            glossary_qid.find("CVSS_BASE").text = "NA"
+            cvss_v3 = etree.SubElement(glossary_qid, "CVSS_V3")
+            etree.SubElement(cvss_v3, "BASE").text = "10.0"
+            xml_path.write_bytes(
+                etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+            )
+            result = streaming_report.process_report_xml(
+                xml_path, "CUSTOMER", assets, Mock(), CURRENT_TIME
+            )
+            with (assets / result.transformation.vulnerability_filename).open(
+                encoding="utf-8", newline=""
+            ) as stream:
+                rows = list(csv.DictReader(stream))
+
+        self.assertGreater(len(rows), 0)
+        self.assertEqual(rows[0]["BASE CVSS"], "10.0")
+
+    def test_qid_definition_uses_legacy_cvss_base_when_no_v3_element(self) -> None:
+        """Return CVSS_BASE in the vulnerability CSV when no CVSS_V3 element is present."""
+        with tempfile.TemporaryDirectory() as directory:
+            base_directory = Path(directory)
+            xml_path = base_directory / "report.xml"
+            assets = base_directory / "assets"
+            _write_complete_report(xml_path)
+            result = streaming_report.process_report_xml(
+                xml_path, "CUSTOMER", assets, Mock(), CURRENT_TIME
+            )
+            with (assets / result.transformation.vulnerability_filename).open(
+                encoding="utf-8", newline=""
+            ) as stream:
+                rows = list(csv.DictReader(stream))
+
+        self.assertGreater(len(rows), 0)
+        self.assertEqual(rows[0]["BASE CVSS"], "9.0")
+
 
 if __name__ == "__main__":
     unittest.main()

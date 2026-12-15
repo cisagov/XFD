@@ -120,6 +120,49 @@ class ReportTransformerTests(unittest.TestCase):
         self.assertEqual(definitions["1002"].cve, "None")
         self.assertEqual(definitions["1002"].cwe, "None")
 
+    def test_parse_qid_definitions_reads_legacy_cvss_base_when_no_v3_element(
+        self,
+    ) -> None:
+        """Return CVSS_BASE value when no CVSS_V3 element is present in the glossary."""
+        report = report_transformer.parse_report(FIXTURE_PATH.read_bytes())
+
+        definitions = report_transformer.parse_qid_definitions(report)
+
+        self.assertEqual(definitions["1001"].cvss, "9.0")
+
+    def test_parse_qid_definitions_reads_cvss_v3_base_when_legacy_field_is_na(
+        self,
+    ) -> None:
+        """Return CVSS_V3/BASE when Qualys populates it and sets CVSS_BASE to NA."""
+        source = etree.fromstring(FIXTURE_PATH.read_bytes())
+        glossary_qid = source.find("./GLOSSARY/QID_LIST/QID[QID='1001']")
+        glossary_qid.find("CVSS_BASE").text = "NA"
+        cvss_v3 = etree.SubElement(glossary_qid, "CVSS_V3")
+        etree.SubElement(cvss_v3, "BASE").text = "10.0"
+        modified = etree.tostring(source)
+
+        report = report_transformer.parse_report(modified)
+        definitions = report_transformer.parse_qid_definitions(report)
+
+        self.assertEqual(definitions["1001"].cvss, "10.0")
+
+    def test_parse_qid_definitions_reads_cvss_v3_base_when_legacy_field_absent(
+        self,
+    ) -> None:
+        """Return CVSS_V3/BASE when only the new structure is present and CVSS_BASE is absent."""
+        source = etree.fromstring(FIXTURE_PATH.read_bytes())
+        glossary_qid = source.find("./GLOSSARY/QID_LIST/QID[QID='1001']")
+        cvss_base = glossary_qid.find("CVSS_BASE")
+        glossary_qid.remove(cvss_base)
+        cvss_v3 = etree.SubElement(glossary_qid, "CVSS_V3")
+        etree.SubElement(cvss_v3, "BASE").text = "10.0"
+        modified = etree.tostring(source)
+
+        report = report_transformer.parse_report(modified)
+        definitions = report_transformer.parse_qid_definitions(report)
+
+        self.assertEqual(definitions["1001"].cvss, "10.0")
+
     def test_csv_round_trip_preserves_special_characters(self) -> None:
         """Keep commas, quotes, and line breaks inside their original cell."""
         values = ["first, second", 'a"quote', "line\nnext", "carriage\rreturn"]
