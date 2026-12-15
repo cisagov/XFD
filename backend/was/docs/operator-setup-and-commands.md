@@ -747,6 +747,40 @@ controlled functional test. Record the commit SHA, image identity, batch or run
 ID, destination, S3 reference, SES message ID, and result without recording
 credentials or report passwords.
 
+## Pre-deployment branch testing
+
+The Makefile default `IMAGE ?= was-reporting` applies to every make target,
+including `was-menu`. Running any make target without an explicit `IMAGE`
+override launches the production `was-reporting` image regardless of which
+branch is checked out. Checking out a feature branch does not change which
+Docker image executes the report.
+
+Build a branch-specific image under a distinct name before testing. This
+preserves the production image:
+
+```bash
+cd "$HOME/code/was_report/backend/was"
+make build IMAGE=was-reporting-<branch-name>
+```
+
+Run on-demand reports against the branch image using an explicit `IMAGE`
+override on the command line:
+
+```bash
+make on-demand-report TAG="CUSTOMER_TAG" SEND_EMAIL=1 \
+  TEST_RECIPIENTS="analyst@example.gov" \
+  IMAGE=was-reporting-<branch-name>
+```
+
+The interactive menu (`make was-menu`) uses the default `was-reporting` image
+and cannot accept an image override at runtime. Use `make on-demand-report`
+with an explicit `IMAGE` override, not `was-menu`, when testing a pre-deployment
+branch image.
+
+Record the branch image name, run ID, S3 path, and SES message ID as evidence
+before opening the pull request. Remove the branch image after the PR is merged
+and the production image is rebuilt from the updated `develop` branch.
+
 ## Recovery and rollback
 
 - Stop starting new work when a coordinator, database, Qualys, S3, or SES state
