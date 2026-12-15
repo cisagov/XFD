@@ -145,6 +145,8 @@ def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
     from reportlab.platypus import Spacer
     from was_reports.reporting import cover_renderer
     from was_reports.reporting import toc_renderer
+    from was_reports.reporting import intro_renderer
+    from was_reports.reporting import methodology_renderer
 
     # Register fonts
     register_fonts(asset_directory)
@@ -161,7 +163,13 @@ def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
     # Table of contents
     toc_renderer.render_toc_page(story, model)
 
-    # TODO: Add more sections (introduction, methodology, report card, attachments)
+    # Introduction and how-to-use
+    intro_renderer.render_intro_section(story, model)
+
+    # Methodology section
+    methodology_renderer.render_methodology_section(story, model)
+
+    # TODO: Add more sections (report card, attachments)
 
     # Build PDF
     doc.build(story)
