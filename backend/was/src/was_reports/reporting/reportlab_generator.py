@@ -51,17 +51,13 @@ def register_fonts(asset_directory: Path) -> None:
 
 
 def _draw_pdf_background(canvas, background_path: str) -> None:
-    """Draw a full-page PDF background image."""
-    canvas.saveState()
-    canvas.drawImage(
-        background_path,
-        0,
-        0,
-        width=PAGE_WIDTH,
-        height=PAGE_HEIGHT,
-        preserveAspectRatio=False,
-    )
-    canvas.restoreState()
+    """Draw a full-page PDF background overlay.
+
+    Note: PDF background overlay requires PyPDF or pdfrw post-processing.
+    For now, this is a placeholder - backgrounds will be added in phase 4.
+    """
+    # TODO: Implement PDF background overlay via post-processing in phase 4
+    pass
 
 
 def _draw_page_number(canvas, doc) -> None:
@@ -78,15 +74,13 @@ def _draw_page_number(canvas, doc) -> None:
 
 
 def _on_cover_page(canvas, doc) -> None:
-    """Render cover page background."""
-    bg = str(doc.asset_directory / "assets" / "CoverPage_Template.pdf")
-    _draw_pdf_background(canvas, bg)
+    """Render cover page (background overlay deferred to phase 4)."""
+    # PDF backgrounds will be added in phase 4 via post-processing
+    pass
 
 
 def _on_toc_page(canvas, doc) -> None:
-    """Render TOC page background and page number."""
-    bg = str(doc.asset_directory / "assets" / "TOC.pdf")
-    _draw_pdf_background(canvas, bg)
+    """Render TOC page number and background (overlay deferred to phase 4)."""
     _draw_page_number(canvas, doc)
 
 
@@ -134,3 +128,33 @@ class WasDocTemplate(BaseDocTemplate):
             PageTemplate(id="TOCPage", frames=toc_frame, onPage=_on_toc_page),
             PageTemplate(id="ContentPage", frames=content_frame, onPage=_on_content_page),
         ])
+
+
+def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
+    """
+    Generate a WAS report PDF.
+
+    Args:
+        filename: Output PDF filename
+        model: WasReportModel with report data
+        asset_directory: Path to report resources (fonts, backgrounds, etc.)
+
+    Returns:
+        Path to generated PDF file
+    """
+    from reportlab.platypus import Spacer
+
+    # Register fonts
+    register_fonts(asset_directory)
+
+    # Create document template
+    doc = WasDocTemplate(filename, asset_directory)
+
+    # Build story (placeholder for now - sections will add content)
+    story = [Spacer(1, 0.5 * inch)]
+
+    # Build PDF
+    doc.build(story)
+
+    logger.info("Generated WAS report PDF: %s", filename)
+    return Path(filename)
