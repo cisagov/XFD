@@ -425,6 +425,13 @@ def start_fargate_tasks(
         ]
 
         LOGGER.info("Starting %d Fargate task(s) for %s", count, scan_name)
+        # Request 50 GiB of ephemeral storage for db_backup, otherwise, use the default 20 GiB
+        overrides: dict[str, Any] = {
+            "containerOverrides": [{"name": "main", "environment": environment}],
+        }
+        if scan_name == "db_backup":
+            # db_backup needs extra storage for backup files
+            overrides["ephemeralStorage"] = {"sizeInGiB": 50}
         response = ecs_client.run_task(
             cluster=cluster,
             taskDefinition=task_definition,
@@ -438,9 +445,7 @@ def start_fargate_tasks(
             platformVersion="1.4.0",
             launchType="FARGATE",
             count=count,
-            overrides={
-                "containerOverrides": [{"name": "main", "environment": environment}]
-            },
+            overrides=overrides,
         )
         failures = response.get("failures", [])
         if failures:
