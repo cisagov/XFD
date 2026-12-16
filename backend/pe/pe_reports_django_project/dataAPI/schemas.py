@@ -304,3 +304,16 @@ class CyhyDbAssetsByOrg(BaseModel):
         """CyhyDbAssetsByOrg schema config class."""
 
         orm_mode = True
+
+
+class OrgContactsByCyhyDbNameInput(BaseModel):
+    """Input for retrieving contacts by an organization's CyHy database name."""
+
+    cyhy_db_name: str
+
+
+class OrgContactResponse(BaseModel):
+    """A single organization contact returned by the PE API."""
+
+    email: str
+    contact_type: str
