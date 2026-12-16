@@ -1,35 +1,52 @@
 import React from 'react';
 
-// Material-UI Components
+// Material UI
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Typography from '@mui/material/Typography';
 
 // Context
 import { useAuthContext } from '@/context';
-
-// Styles
-import classes from './Settings.module.css';
 
 const Settings: React.FC = () => {
   const { logout, user } = useAuthContext();
 
   return (
-    <div className={classes.root}>
-      <h1>My Account</h1>
-      <h2>Name: {user && user.full_name}</h2>
-      <h2>Email: {user && user.email}</h2>
-      <h2>
-        Member of:{' '}
-        {user &&
-          (user.roles || [])
-            .filter((role) => role.approved)
-            .map((role) => role.organization.name)
-            .join(', ')}
-      </h2>
-      <h2>Region: {user && user.region_id ? user.region_id : 'None'} </h2>
-      <Button variant="primaryContained" onClick={logout}>
+    <Box sx={{
+      maxWidth: '1152px',
+      mx: '0 auto',
+      mt: 4
+    }}>
+      <Typography variant="h4" component="h1">
+        My Account
+      </Typography>
+      <Box my={4}>
+        <Typography variant="h6" component="h2">
+          Name: {user?.full_name}
+        </Typography>
+        <Typography variant="h6" component="h2">
+          Email: {user?.email}
+        </Typography>
+        <Typography variant="h6" component="h2">
+          Member of: {user && (
+            (user.roles || [])
+              .filter((role) => role.approved)
+              .map((role) => role.organization.name)
+              .join(', ')
+          ) || 'None'}
+        </Typography>
+        <Typography variant="h6" component="h2">
+          Region: {user?.region_id || 'None'}
+        </Typography>
+      </Box>
+      <Button
+        variant="contained"
+        color="primary"
+        onClick={logout}
+      >
         Logout
       </Button>
-    </div>
+    </Box>
   );
 };
 
