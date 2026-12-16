@@ -292,7 +292,6 @@ def send_pe_reports(
     on).
 
     """
-    conn = connect()
     org_passwords = _load_org_passwords()
 
     agencies_emailed_pe_reports = 0
@@ -322,11 +321,9 @@ def send_pe_reports(
 
         if to is not None:
             to_emails = to
-        elif conn is not None:
+        else:
             contact_dict = get_org_contacts(cyhy_id)
             to_emails = contact_dict["DISTRO"] or contact_dict["TECHNICAL"]
-        else:
-            to_emails = []
 
         # to_emails should contain at least one email
         if not to_emails:
@@ -471,9 +468,6 @@ def send_pe_reports(
                 had_failures = True
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
-
-    if conn is not None:
-        conn.close()
 
     total_orgs = len(orgs)
     if total_orgs == 0:
