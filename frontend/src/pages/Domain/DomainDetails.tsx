@@ -160,7 +160,7 @@ export const generateWebpageTree = (pages: Webpage[]) => {
 };
 
 export const DomainDetails: React.FC = () => {
-  const { domainId } = useParams<any>();
+  const { domainId } = useParams<{ domainId?: string }>();
   const { getDomain } = useDomainApi(false);
   const { user } = useAuthContext();
   const [domain, setDomain] = useState<Domain>();
@@ -168,8 +168,13 @@ export const DomainDetails: React.FC = () => {
   const history = useHistory();
 
   const fetchDomain = useCallback(async () => {
+    setDomain(undefined);
+    if (!domainId) {
+      logger.error('DomainDetails.fetchDomain: domainId is undefined');
+      history.replace(ROUTES.NOT_FOUND);
+      return;
+    }
     try {
-      setDomain(undefined);
       const result = await getDomain(domainId);
       setDomain(result);
     } catch (e) {
@@ -367,7 +372,11 @@ export const DomainDetails: React.FC = () => {
   };
 
   return (
-    <>
+    <Box sx={{
+      maxWidth: '1152px',
+      mx: '0 auto',
+      p: 2
+    }}>
       <Button
         onClick={() => history.goBack()}
         startIcon={<KeyboardBackspace />}
@@ -567,6 +576,6 @@ export const DomainDetails: React.FC = () => {
           )}
         </div>
       </StyledPaper>
-    </>
+    </Box>
   );
 };
