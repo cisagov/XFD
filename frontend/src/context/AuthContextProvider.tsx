@@ -216,6 +216,8 @@ export const AuthContextProvider: React.FC<AuthContextProviderProps> = ({
 
   const loadingDisplay = (
     <Box
+      role="status"
+      aria-label="Loading"
       sx={{
         position: 'fixed',
         zIndex: 999,
@@ -244,7 +246,7 @@ export const AuthContextProvider: React.FC<AuthContextProviderProps> = ({
         setShowAllOrganizations: setShowAllOrganizations,
         login: setToken,
         logout,
-        setLoading: () => { },
+        setLoading: () => {},
         maximumRole,
         touVersion,
         userMustSign,
@@ -254,7 +256,7 @@ export const AuthContextProvider: React.FC<AuthContextProviderProps> = ({
         ...api
       }}
     >
-      {api.loading && (loadingDisplay)}
+      {api.loading && loadingDisplay}
       {feedbackMessage && (
         <Snackbar
           open={!!feedbackMessage}

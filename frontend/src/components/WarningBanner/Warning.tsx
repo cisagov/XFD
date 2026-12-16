@@ -10,14 +10,13 @@ import cisa_logo from '@/assets/cisaSeal.svg';
 
 export const CrossfeedWarning: React.FC = () => {
   return (
-    <Box sx={{ width: '75vw', mx: 'auto' }}
+    <Box sx={{ width: '100%', maxWidth: '900px', mx: 'auto' }}
     >
       <Grid container spacing={1} sx={{
         border: '2px solid #047d95',
-        padding: 1,
-        bottom: '1rem'
+        padding: 1
       }}>
-        <Grid size={{ xs: 12, sm: 4, md: 3 }} display="flex" justifyContent="end">
+        <Grid size={{ xs: 12, sm: 4, md: 3, lg: 2 }} display="flex" justifyContent="center">
           <Box m="auto">
             <img
               alt="Cybersecurity & Infrastructure Security Agency LOGO"
@@ -26,7 +25,7 @@ export const CrossfeedWarning: React.FC = () => {
             />
           </Box>
         </Grid>
-        <Grid size={{ xs: 12, sm: 8, md: 9 }}>
+        <Grid size={{ xs: 12, sm: 8, md: 9, lg: 10 }}>
           <Typography variant="h6" textAlign="center">
             WARNING
           </Typography>

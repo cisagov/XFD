@@ -13,8 +13,9 @@ const Settings: React.FC = () => {
 
   return (
     <Box sx={{
+      width: '100%',
       maxWidth: '1152px',
-      mx: '0 auto',
+      mx: 'auto',
       mt: 4
     }}>
       <Typography variant="h4" component="h1">
