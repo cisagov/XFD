@@ -61,7 +61,6 @@ import boto3
 from botocore.exceptions import ClientError
 import docopt
 from pe_mailer._version import __version__
-from pe_mailer.db import connect, get_org_contacts
 from pe_mailer.local_reports import asm_summary_path, report_path
 from pe_mailer.pe_message import PEMessage
 from pe_mailer.s3_reports import (
@@ -76,7 +75,7 @@ import pe_reports
 from pe_reports.data.config import db_password_key
 from pe_reports.data.db_query import get_orgs_pass
 from pe_reports.helpers.pdf_encrypt import encrypt as encrypt_pdf_file
-from pe_source.data.db_query_source import get_orgs
+from pe_source.data.db_query_source import connect, get_org_contacts, get_orgs
 from schema import And, Schema, SchemaError, Use
 
 LOGGER = logging.getLogger(__name__)
@@ -324,7 +323,7 @@ def send_pe_reports(
         if to is not None:
             to_emails = to
         elif conn is not None:
-            contact_dict = get_org_contacts(conn, cyhy_id)
+            contact_dict = get_org_contacts(cyhy_id)
             to_emails = contact_dict["DISTRO"] or contact_dict["TECHNICAL"]
         else:
             to_emails = []
