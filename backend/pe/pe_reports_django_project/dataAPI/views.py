@@ -486,6 +486,7 @@ def cred_breaches_by_name(
 # --- Shodan API endpoints --- #
 
 
+# TODO: Update from_cidr with CRASM-4820
 @api_router.get(
     "/query_shodan_ips/{org_uid}",
     dependencies=[Depends(verify_api_key)],
@@ -502,6 +503,7 @@ def query_shodan_ips(org_uid: str, tokens: dict = Depends(verify_api_key)):
         origin_cidr__isnull=False,
         shodan_results=True,
         current=True,
+        from_cidr="true",
     ).values_list("ip", flat=True)
     ips = list(ips_from_cidrs)
     return ips
