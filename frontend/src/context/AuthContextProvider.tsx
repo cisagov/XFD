@@ -223,13 +223,11 @@ export const AuthContextProvider: React.FC<AuthContextProviderProps> = ({
         zIndex: 999,
         top: '50%',
         left: '50%',
-        transform: 'translate(-50%, -50%)',
+        transform: 'translate(-50%, -50%)'
       }}
     >
       <CircularProgress />
     </Box>
-
-
   );
   return (
     <AuthContext.Provider

@@ -101,10 +101,16 @@ export const AuthLogin: React.FC<{ showSignUp?: boolean }> = () => {
           Welcome to CyHy Dashboard
         </Typography>
       </Box>
-      <Box flex={1} display="flex" justifyContent="center" alignItems="center" my={1}>
+      <Box
+        flex={1}
+        display="flex"
+        justifyContent="center"
+        alignItems="center"
+        my={1}
+      >
         <LoginButton />
       </Box>
-      <Box flex={1} display="flex"/>
+      <Box flex={1} display="flex" />
       <Box justifyContent="center" alignItems="center" pb={5} mt={1}>
         <CrossfeedWarning />
       </Box>

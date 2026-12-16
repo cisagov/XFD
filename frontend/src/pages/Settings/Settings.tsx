@@ -12,12 +12,14 @@ const Settings: React.FC = () => {
   const { logout, user } = useAuthContext();
 
   return (
-    <Box sx={{
-      width: '100%',
-      maxWidth: '1152px',
-      mx: 'auto',
-      mt: 4
-    }}>
+    <Box
+      sx={{
+        width: '100%',
+        maxWidth: '1152px',
+        mx: 'auto',
+        mt: 4
+      }}
+    >
       <Typography variant="h4" component="h1">
         My Account
       </Typography>
@@ -29,22 +31,19 @@ const Settings: React.FC = () => {
           Email: {user?.email}
         </Typography>
         <Typography variant="h6" component="h2">
-          Member of: {user && (
+          Member of:{' '}
+          {(user &&
             (user.roles || [])
               .filter((role) => role.approved)
               .map((role) => role.organization.name)
-              .join(', ')
-          ) || 'None'}
+              .join(', ')) ||
+            'None'}
         </Typography>
         <Typography variant="h6" component="h2">
           Region: {user?.region_id || 'None'}
         </Typography>
       </Box>
-      <Button
-        variant="contained"
-        color="primary"
-        onClick={logout}
-      >
+      <Button variant="contained" color="primary" onClick={logout}>
         Logout
       </Button>
     </Box>

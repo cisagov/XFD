@@ -133,9 +133,9 @@ const theme = createTheme({
     MuiCssBaseline: {
       styleOverrides: {
         'body > iframe': {
-          display: 'none',
-        },
-      },
+          display: 'none'
+        }
+      }
     },
     MuiButton: {
       variants: [

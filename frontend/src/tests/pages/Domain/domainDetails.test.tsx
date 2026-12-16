@@ -38,7 +38,9 @@ vi.mock('@/context', () => ({
 const mockUseDomainApi = vi.mocked(useDomainApi);
 const mockUseAuthContext = vi.mocked(useAuthContext);
 
-const renderDomainDetails = (history: ReturnType<typeof createMemoryHistory>) => {
+const renderDomainDetails = (
+  history: ReturnType<typeof createMemoryHistory>
+) => {
   return render(
     <CFThemeProvider>
       <Router history={history}>
@@ -48,7 +50,7 @@ const renderDomainDetails = (history: ReturnType<typeof createMemoryHistory>) =>
       </Router>
     </CFThemeProvider>
   );
-}
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -174,7 +176,6 @@ describe('DomainDetails API error handling', () => {
     );
 
     await waitFor(() => expect(history.location.pathname).toBe('/404'));
+    expect(mockGetDomain).not.toHaveBeenCalled();
   });
-
-  expect(mockGetDomain).not.toHaveBeenCalled();
 });

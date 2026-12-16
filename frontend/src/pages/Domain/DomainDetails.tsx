@@ -372,12 +372,14 @@ export const DomainDetails: React.FC = () => {
   };
 
   return (
-    <Box sx={{
-      width: '100%',
-      maxWidth: '1152px',
-      mx: 'auto',
-      p: 2
-    }}>
+    <Box
+      sx={{
+        width: '100%',
+        maxWidth: '1152px',
+        mx: 'auto',
+        p: 2
+      }}
+    >
       <Button
         onClick={() => history.goBack()}
         startIcon={<KeyboardBackspace />}
