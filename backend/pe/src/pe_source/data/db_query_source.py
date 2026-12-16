@@ -916,3 +916,54 @@ def get_current_ips_cidrs_by_org(org_abbrv):
     finally:
         conn.close()
     return result
+
+
+def get_org_contacts(cyhy_db_name):
+    """Retrieve an organization's DISTRO and TECHNICAL contacts from the PE API.
+
+    Args:
+        cyhy_db_name: The organization's CyHy database name.
+
+    Returns:
+        dict: Contact email addresses grouped by contact type.
+    """
+    endpoint_url = pe_api_url + "org_contacts_by_cyhy_db_name"
+    headers = {
+        "Content-Type": "application/json",
+        "access_token": pe_api_key,
+    }
+    contact_dict = {"DISTRO": [], "TECHNICAL": []}
+
+    try:
+        response = requests.post(
+            endpoint_url,
+            headers=headers,
+            json={"cyhy_db_name": cyhy_db_name},
+            timeout=60,
+        )
+        response.raise_for_status()
+        result = response.json()
+
+        for contact in result:
+            email = contact.get("email")
+            contact_type = contact.get("contact_type")
+
+            if email and contact_type in contact_dict:
+                contact_dict[contact_type].append(email)
+
+        return contact_dict
+
+    except requests.exceptions.RequestException as err:
+        LOGGER.error(
+            "Unable to retrieve PE API contacts for %s: %s",
+            cyhy_db_name,
+            err,
+        )
+    except json.decoder.JSONDecodeError as err:
+        LOGGER.error(
+            "Invalid PE API contact response for %s: %s",
+            cyhy_db_name,
+            err,
+        )
+
+    return contact_dict
