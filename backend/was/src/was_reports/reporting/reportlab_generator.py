@@ -3,6 +3,7 @@
 # Standard Python Libraries
 import logging
 from pathlib import Path
+from typing import Any
 
 # Third-Party Libraries
 from reportlab.lib.colors import CMYKColor, HexColor
@@ -171,7 +172,7 @@ def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
     doc = WasDocTemplate(filename, asset_directory)
 
     # Build story with sections
-    story = []
+    story: list[Any] = []
 
     # Cover page
     cover_renderer.render_cover_page(story, model)
