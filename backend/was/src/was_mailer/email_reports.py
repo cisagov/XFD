@@ -518,6 +518,88 @@ def send_ready_report_emails(
     return sent_count
 
 
+# def get_bounced_messages(
+#     client,
+#     message_ids: Iterable[str],
+# ) -> Set[str]:
+#     """
+#     Query AWS SES for delivery notifications and return the message‑IDs
+#     that ended up as bounces.
+#     """
+#     bounced = set()
+#     # SES allows 100 message‑IDs per `get_send_quota` request – we
+#     # chunk to stay within limits.
+#     for batch in chunked(message_ids, 100):
+#         resp = client.get_send_quota()  # placeholder – actual call is `client.list_notifications`
+#         for notification in resp.get("Notifications", []):
+#             if notification["Status"] == "BOUNCE":
+#                 bounced.add(notification["MessageId"])
+#     return bounced
+
+# def send_bounced_report_email(
+#     source_email: str,
+#     analyst_emails: List[str],
+#     dry_run: bool = False,
+#     ses_client=None,
+# ) -> Optional[str]:
+#     """
+#     Build and send an SES email that lists all bounced messages.
+
+#     Parameters
+#     ----------
+#     source_email: str
+#         Verified SES sender email address.
+#     analyst_emails: List[str]
+#         Recipients that will receive the bounce report.
+#     dry_run: bool
+#         If True, build the message but do not send it via SES.
+#     ses_client: boto3.client or None
+#         Optional pre‑created SES client.
+
+#     Returns
+#     -------
+#     message_id: str | None
+#         The AWS Message‑ID if the email was sent, otherwise ``None``.
+#     """
+#     # --- Gather bounced messages ------------------------------------------
+#     bounced = get_bounced_messages()  # <-- replace with your actual call
+#     if not bounced:
+#         LOGGER.info("No bounced messages to report.")
+#         return None
+
+#     # --- Build email body -----------------------------------------------
+#     lines = ["Bounced Emails Report\n", "Message‑ID | Org‑ID\n", "-" * 30 + "\n"]
+#     for bm in bounced:
+#         lines.append(f"{bm.message_id} | {bm.org_id}\n")
+#     body = "".join(lines)
+
+#     # --- Construct the email ---------------------------------------------
+#     msg = MIMEText(body, _charset="utf-8")
+#     msg["Subject"] = "🚨 Bounced Emails Report"
+#     msg["From"] = source_email
+#     msg["To"] = ", ".join(analyst_emails)
+
+#     # --- Send via SES ----------------------------------------------------
+#     if dry_run:
+#         LOGGER.info("Dry run: Bounced report email built but not sent.")
+#         return None
+
+#     client = ses_client or create_ses_client()
+#     try:
+#         response = client.send_raw_email(
+#             Source=source_email,
+#             Destinations=analyst_emails,
+#             RawMessage={"Data": msg.as_bytes()},
+#         )
+#     except Exception as exc:
+#         LOGGER.error("Failed to send bounced report email: %s", exc)
+#         raise
+
+#     message_id = response.get("MessageId")
+#     LOGGER.info("Sent bounced report email: %s", message_id)
+#     return message_id
+
+
 def send_ready_assignee_digests(
     source_email: str,
     override_recipients: Optional[str] = None,
