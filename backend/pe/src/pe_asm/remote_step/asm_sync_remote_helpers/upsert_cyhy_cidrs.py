@@ -62,7 +62,14 @@ def upsert_cyhy_cidrs(orgs_df):
         org_name = org_row["cyhy_db_name"]
 
         networks = query_cyhy_assets(org_name)
-        if networks is None or networks.empty:
+        if networks is None:
+            conn.close()
+            raise RuntimeError(
+                "query_cyhy_assets returned None for org %s; "
+                "the CyHy API query may have failed due to a connection error or timeout"
+                % org_name
+            )
+        if networks.empty:
             LOGGER.info("No CyHy assets found for org %s", org_name)
             continue
 

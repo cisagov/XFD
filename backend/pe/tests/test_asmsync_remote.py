@@ -1499,6 +1499,58 @@ class UpsertCyhyCidrsTests(unittest.TestCase):
 
     @patch.object(upsert_cyhy_cidrs, "query_cyhy_assets")
     @patch.object(upsert_cyhy_cidrs, "connect")
+    def test_none_networks_raises_runtime_error_and_closes_connection(
+        self,
+        connect_mock,
+        query_mock,
+    ):
+        """Raise RuntimeError and close the connection when query_cyhy_assets returns None."""
+        connection = connect_mock.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("data-source-uid",)
+        query_mock.return_value = None
+        organizations = pd.DataFrame(
+            [{"organizations_uid": "org-uid", "cyhy_db_name": "ORG"}]
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "ORG"):
+            upsert_cyhy_cidrs.upsert_cyhy_cidrs(organizations)
+
+        connection.close.assert_called_once_with()
+
+    @patch.object(upsert_cyhy_cidrs.extras, "execute_values")
+    @patch.object(upsert_cyhy_cidrs, "query_cyhy_assets")
+    @patch.object(upsert_cyhy_cidrs, "connect")
+    def test_empty_networks_skips_org_and_continues_to_next(
+        self,
+        connect_mock,
+        query_mock,
+        execute_mock,
+    ):
+        """Skip an org with an empty DataFrame and continue processing the next org."""
+        connection = connect_mock.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("data-source-uid",)
+        query_mock.side_effect = [
+            pd.DataFrame(),
+            pd.DataFrame([{"network": "192.0.2.0/24"}]),
+        ]
+        organizations = pd.DataFrame(
+            [
+                {"organizations_uid": "org-uid-1", "cyhy_db_name": "ORG_A"},
+                {"organizations_uid": "org-uid-2", "cyhy_db_name": "ORG_B"},
+            ]
+        )
+
+        upsert_cyhy_cidrs.upsert_cyhy_cidrs(organizations)
+
+        self.assertEqual(query_mock.call_count, 2)
+        execute_mock.assert_called_once()
+        connection.commit.assert_called_once_with()
+        connection.close.assert_called_once_with()
+
+    @patch.object(upsert_cyhy_cidrs, "query_cyhy_assets")
+    @patch.object(upsert_cyhy_cidrs, "connect")
     def test_missing_data_source_raises_and_closes_connection(
         self,
         connect_mock,
