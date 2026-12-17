@@ -127,6 +127,12 @@ def _preflight(args, attach_paths: list[Path]) -> list[str]:
     errors = []
     if not args.subject.strip():
         errors.append("--subject cannot be empty")
+    if not args.orgs.strip():
+        errors.append("--orgs cannot be empty")
+    if args.test_emails is not None and not args.test_emails.strip():
+        errors.append(
+            "--test-emails cannot be blank; omit it or provide at least one address"
+        )
     if not args.body_html and not args.body_text:
         errors.append("At least one of --body-html or --body-text is required")
     for path in attach_paths:
@@ -182,7 +188,7 @@ def main() -> int:
     parser.add_argument(
         "--test-emails",
         metavar="EMAILS",
-        default="",
+        default=None,
         help="Redirect all sends to these addresses instead of real org contacts.",
     )
     parser.add_argument(
