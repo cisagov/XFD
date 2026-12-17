@@ -1,6 +1,6 @@
 """Visual constants for WAS report rendering.
 
-All values extracted from the reference template (NEW_BIG.mustache) and reference generator (WAS_report_creator.py).
+All values extracted from the reference template (NEW_BIG.mustache) and ReportLab generators.
 """
 
 # --- Document Colors (from NEW_BIG.mustache) ---
