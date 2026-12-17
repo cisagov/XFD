@@ -87,6 +87,42 @@ def _invoke_lambda(lambda_client, function_name: str, payload: dict) -> dict:
     return json.loads(body)
 
 
+def _check_duplicate_attachments(
+    s3, bucket: str, job_id: str, attach_paths: list[Path]
+) -> list[str]:
+    """Return filenames that already exist under the job's attachments prefix in S3."""
+    prefix = f"ad-hoc-mailer/{job_id}/attachments/"
+    local_names = {p.name for p in attach_paths}
+    duplicates = []
+    paginator = s3.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        for obj in page.get("Contents", []):
+            name = os.path.basename(obj["Key"])
+            if name in local_names:
+                duplicates.append(name)
+    return duplicates
+
+
+def _list_job_s3_contents(s3, bucket: str, job_id: str) -> list[str]:
+    """Return all attachment filenames currently in S3 for this job."""
+    prefix = f"ad-hoc-mailer/{job_id}/attachments/"
+    names = []
+    paginator = s3.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        for obj in page.get("Contents", []):
+            name = os.path.basename(obj["Key"])
+            if name:
+                names.append(name)
+    return sorted(names)
+
+
+def _confirm(prompt: str) -> bool:
+    """Prompt the user and return True only if they answer 'y' or 'Y'."""
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
+    return sys.stdin.readline().strip().lower() == "y"
+
+
 def _preflight(args, attach_paths: list[Path]) -> list[str]:
     errors = []
     if not args.subject.strip():
@@ -171,6 +207,12 @@ def main() -> int:
         action="store_true",
         help="Print what would be uploaded and invoked without doing anything.",
     )
+    parser.add_argument(
+        "--yes",
+        "-y",
+        action="store_true",
+        help="Skip the confirmation prompt (for non-interactive/scripted use).",
+    )
 
     args = parser.parse_args()
 
@@ -233,7 +275,41 @@ def main() -> int:
     s3 = boto3.client("s3")
     lambda_client = boto3.client("lambda")
 
-    sys.stdout.write(f"Job ID: {job_id}\n")
+    # Refuse to overwrite attachments already uploaded for this job — a
+    # collision most likely means --job-id was reused by mistake.
+    if attach_paths:
+        duplicates = _check_duplicate_attachments(s3, args.bucket, job_id, attach_paths)
+        if duplicates:
+            sys.stderr.write(
+                "ERROR: The following attachments already exist in S3 for "
+                f"job '{job_id}' and would be overwritten:\n"
+            )
+            for name in duplicates:
+                sys.stderr.write(f"  {name}\n")
+            sys.stderr.write(
+                "Use a different --job-id or remove the existing files from S3 first.\n"
+            )
+            return 1
+
+    sys.stdout.write(f"\nJob ID:   {job_id}\n")
+    sys.stdout.write(f"Subject:  {args.subject}\n")
+    sys.stdout.write(f"Orgs:     {args.orgs}\n")
+    if args.test_emails:
+        sys.stdout.write(f"Sending TO (test override): {args.test_emails}\n")
+    else:
+        sys.stdout.write("Sending TO: real org contacts from cyhy_contacts\n")
+    if attach_paths:
+        sys.stdout.write("Attachments:\n")
+        for p in attach_paths:
+            sys.stdout.write(f"  {p.name}\n")
+    else:
+        sys.stdout.write("Attachments: none\n")
+    sys.stdout.write("\n")
+
+    if not args.yes and not _confirm("Proceed? [y/N]: "):
+        sys.stdout.write("Aborted.\n")
+        return 0
+
     sys.stdout.write(
         f"Uploading manifest → s3://{args.bucket}/ad-hoc-mailer/{job_id}/manifest.json\n"
     )
@@ -243,6 +319,28 @@ def main() -> int:
         key = f"ad-hoc-mailer/{job_id}/attachments/{path.name}"
         sys.stdout.write(f"Uploading attachment → s3://{args.bucket}/{key}\n")
         _upload_attachment(s3, args.bucket, job_id, path)
+
+    # Verify S3 state before invoking — show what the Lambda will actually find,
+    # including any files that were already in S3 before this run.
+    s3_attachments = _list_job_s3_contents(s3, args.bucket, job_id)
+    sys.stdout.write(f"\nS3 contents for job '{job_id}':\n")
+    sys.stdout.write(f"  Subject:  {args.subject}\n")
+    if s3_attachments:
+        sys.stdout.write("  Attachments the Lambda will send:\n")
+        for name in s3_attachments:
+            sys.stdout.write(f"    {name}\n")
+    else:
+        sys.stdout.write("  Attachments: none\n")
+    sys.stdout.write("\n")
+
+    if not args.yes and not _confirm(
+        "Confirm: send these attachments to the listed orgs? [y/N]: "
+    ):
+        sys.stdout.write(
+            "Aborted. Uploaded files remain in S3 — reuse the same --job-id "
+            "to retry or delete them manually.\n"
+        )
+        return 0
 
     sys.stdout.write(f"\nInvoking {function_name}...\n")
     result = _invoke_lambda(lambda_client, function_name, lambda_payload)
