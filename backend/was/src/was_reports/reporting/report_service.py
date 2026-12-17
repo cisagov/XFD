@@ -1,6 +1,7 @@
 """Orchestrate the production WAS report-generation pipeline."""
 
 # Standard Python Libraries
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -11,11 +12,14 @@ from typing import Callable
 from was_reports.qualys import finding_ages, report_data
 from was_reports.qualys.qualys_client import QualysClient
 from was_reports.reporting import (
+    attachments_embedder,
     chart_renderer,
     latex_renderer,
+    model_builder,
     report_artifacts,
     report_metrics,
     report_retrieval,
+    reportlab_generator,
     report_template_data,
     report_transformer,
     report_workspace,
@@ -25,7 +29,10 @@ from was_reports.reporting.pdf_security import (
     encrypt_pdf_in_place,
     publish_encrypted_pdf,
 )
+from was_reports.resources import report_resource_root
 from was_reports.utils.qualys_config import QualysCredentials
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -160,15 +167,28 @@ def generate_unencrypted_report(
             summary_metrics=summary_metrics,
             severity_totals=severity_totals,
         )
-        render_result = latex_renderer.render_report_pdf(
-            template_path=paths.working_directory / "NEW_BIG.mustache",
+
+        # Build WasReportModel for ReportLab rendering
+        report_model = model_builder.build_report_model(
             template_data=template_data,
-            stakeholder_tag=stakeholder_tag,
-            working_directory=paths.working_directory,
+            asset_directory=paths.asset_directory,
             output_directory=paths.output_directory,
             report_date=current_time.date(),
         )
-        return render_result.pdf_path
+
+        # Render PDF using ReportLab (instead of LaTeX)
+        pdf_path = paths.output_directory / f"report-{stakeholder_tag}.pdf"
+        reportlab_generator.render_report_pdf(
+            filename=str(pdf_path),
+            model=report_model,
+            asset_directory=paths.asset_directory,
+        )
+
+        # Embed attachments into PDF
+        pdf_path = attachments_embedder.embed_attachments_in_pdf(pdf_path, report_model)
+
+        logger.info("Generated ReportLab PDF: %s", pdf_path)
+        return pdf_path
 
 
 def generate_encrypted_report(
