@@ -7,7 +7,8 @@ import os
 
 # Third-Party Libraries
 import django
-from django.db.models.query import Q
+from django.db.models import F
+from django.db.models.functions import Coalesce, Greatest
 from django.utils.timezone import now
 
 # Django setup
@@ -87,19 +88,40 @@ def log_removal(
 
 def check_user_expiration():
     """Check user inactivity and take actions: notify (30 days) and delete (45 days)."""
+    LOGGER.info("User expiration check started.")
     today = now()
     cutoff_30_days = today - timedelta(days=30)
     cutoff_45_days = today - timedelta(days=45)
 
+    # Use the later of approval and last login so pre-approval activity cannot
+    # make a newly approved user appear inactive immediately.
+    inactivity_reference = Greatest(
+        Coalesce(F("last_logged_in"), F("date_approved")),
+        F("date_approved"),
+    )
+
     # Users to notify (30 days of inactivity)
-    users_to_notify = User.objects.filter(
-        last_logged_in__lt=cutoff_30_days,
-        last_logged_in__gte=cutoff_45_days,
-        last_notified_30__isnull=True,
+    users_to_notify = (
+        User.objects.filter(date_approved__isnull=False)
+        .annotate(inactivity_reference=inactivity_reference)
+        .filter(
+            inactivity_reference__lt=cutoff_30_days,
+            inactivity_reference__gte=cutoff_45_days,
+            last_notified_30__isnull=True,
+        )
+    )
+    LOGGER.info(
+        "Users selected for 30-day inactivity notification: %d",
+        users_to_notify.count(),
     )
 
     # Notify users of inactivity (30 days)
     for user in users_to_notify:
+        LOGGER.info(
+            "Processing 30-day inactivity notification for user %s (%s).",
+            user.id,
+            user.email,
+        )
         subject = "Account Inactivity Notice"
         body = """
         Hello {first_name} {last_name},
@@ -115,18 +137,28 @@ def check_user_expiration():
         """.format(
             first_name=user.first_name, last_name=user.last_name
         )
-        send_email(user.email, subject, body)
-        LOGGER.info("30-day inactivity notice sent to %s.", user.email)
-        user.last_notified_30 = now()
-        user.save(update_fields=["last_notified_30"])
+        LOGGER.info("Attempting to send 30-day inactivity email to %s.", user.email)
+        if send_email(user.email, subject, body):
+            LOGGER.info("30-day inactivity notice sent to %s.", user.email)
+            user.last_notified_30 = now()
+            user.save(update_fields=["last_notified_30"])
+        else:
+            LOGGER.error(
+                "Failed to send 30-day inactivity notice to %s; it will be retried.",
+                user.email,
+            )
 
     # Users to remove (45 days of inactivity)
-    users_to_remove = User.objects.filter(
-        Q(last_logged_in__lt=cutoff_45_days)
-        | Q(last_logged_in__isnull=True, created_at__lt=cutoff_45_days)
-    ).prefetch_related("roles__organization")
+    users_to_remove = (
+        User.objects.filter(date_approved__isnull=False)
+        .annotate(inactivity_reference=inactivity_reference)
+        .filter(inactivity_reference__lt=cutoff_45_days)
+        .prefetch_related("roles__organization")
+    )
+    LOGGER.info("Users selected for 45-day removal: %d", users_to_remove.count())
 
     for user in users_to_remove:
+        LOGGER.info("Processing 45-day removal for user %s (%s).", user.id, user.email)
         subject = "Account Removal Notice"
         body = """
         Hello {first_name} {last_name},
@@ -142,23 +174,12 @@ def check_user_expiration():
         """.format(
             first_name=user.first_name, last_name=user.last_name
         )
-        # Notify user of account removal
-        send_email(user.email, subject, body)
-
         # Remove the user from the database
         try:
+            LOGGER.info("Attempting to remove user %s from the database.", user.email)
             user_payload, organization_payload = _build_user_log_context(user)
             user_email = user.email
             user.delete()
-            LOGGER.info(
-                "Removed user %s from the database due to 45 days of inactivity.",
-                user_email,
-            )
-            log_removal(
-                user_payload,
-                organization=organization_payload,
-                result="success",
-            )
         except Exception as e:
             LOGGER.error("Error removing user %s: %s", user.email, e)
             user_payload, organization_payload = _build_user_log_context(user)
@@ -168,6 +189,27 @@ def check_user_expiration():
                 result="fail",
                 error=e,
             )
+            continue
+
+        LOGGER.info(
+            "Removed user %s from the database due to 45 days of inactivity.",
+            user_email,
+        )
+        log_removal(
+            user_payload,
+            organization=organization_payload,
+            result="success",
+        )
+        LOGGER.info("Attempting to send account removal email to %s.", user_email)
+        if send_email(user_email, subject, body):
+            LOGGER.info("Account removal email sent to %s.", user_email)
+        else:
+            LOGGER.error(
+                "Failed to send account removal email to %s after account removal.",
+                user_email,
+            )
+
+    LOGGER.info("User expiration check completed.")
 
 
 def run_test_expiration_flow(email: str):
@@ -176,7 +218,7 @@ def run_test_expiration_flow(email: str):
 
     - Only called when STAGE == 'staging'
     - Create a new user with the given email
-    - Simulate 30/45 day inactivity by updating last_logged_in and calling
+    - Simulate 30/45 day inactivity by updating the approval and login dates and calling
       check_user_expiration() two times
     - Ensure the user gets deleted; if not, try once more and then raise an error
     """
@@ -201,16 +243,18 @@ def run_test_expiration_flow(email: str):
         first_name="Test",
         last_name="User",
         email=email,
+        date_approved=thirty_plus,
         last_logged_in=thirty_plus,
     )
 
     check_user_expiration()
 
-    # 2) If still exists, move them to ~45+ days inactive and run again
+    # 2) If still exists, move approval and login dates to ~45+ days inactive and run again
     if User.objects.filter(id=user.id).exists():
         user = User.objects.get(id=user.id)
+        user.date_approved = fortyfive_plus
         user.last_logged_in = fortyfive_plus
-        user.save(update_fields=["last_logged_in"])
+        user.save(update_fields=["date_approved", "last_logged_in"])
         check_user_expiration()
 
     # 4) Verify deletion – if still present, try once more then raise

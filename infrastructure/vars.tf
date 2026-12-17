@@ -1406,3 +1406,57 @@ variable "ssm_wiz_api_client_id" {
   type        = string
   default     = "/crossfeed/staging/WIZ_API_CLIENT_ID"
 }
+
+variable "rds_query_client_ecs_repository_name" {
+  description = "Existing private ECR repository containing the PostgreSQL query-client image."
+  type        = string
+  default     = "crossfeed-staging-rds-query-client"
+}
+
+variable "rds_query_client_image_tag" {
+  description = "Versioned image tag for the PostgreSQL query-client image."
+  type        = string
+  default     = "postgres-16-alpine"
+}
+
+variable "rds_query_client_ecs_cluster_name" {
+  description = "ECS cluster for manually launched RDS query-client tasks."
+  type        = string
+  default     = "crossfeed-staging-rds-ad-hoc-query-client"
+}
+
+variable "rds_query_client_task_definition_family" {
+  description = "ECS task definition family for the manually launched RDS query client."
+  type        = string
+  default     = "crossfeed-staging-rds-ad-hoc-query-client"
+}
+
+variable "rds_query_client_log_group_name" {
+  description = "CloudWatch Logs group for the RDS query client."
+  type        = string
+  default     = "/ecs/staging-rds-ad-hoc-query-client"
+}
+
+variable "rds_query_client_execution_role_name" {
+  description = "IAM role used by ECS/Fargate to pull the image, retrieve injected SSM values, and write logs."
+  type        = string
+  default     = "crossfeed-staging-rds-query-client-execution"
+}
+
+variable "rds_query_client_task_role_name" {
+  description = "IAM role used by the running query-client container, including ECS Exec session channels."
+  type        = string
+  default     = "crossfeed-staging-rds-query-client-task"
+}
+
+variable "rds_query_client_cpu" {
+  description = "Fargate CPU units for the query client."
+  type        = number
+  default     = 512
+}
+
+variable "rds_query_client_memory" {
+  description = "Fargate memory in MiB for the query client."
+  type        = number
+  default     = 1024
+}

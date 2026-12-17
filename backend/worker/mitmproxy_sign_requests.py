@@ -109,7 +109,7 @@ class SignRequests:
 
                 # ctx.log.info("Sent HTTP request with signature " + signed_request.headers["Signature"])
         except Exception as e:
-            flow.response = http.HTTPResponse.make(
+            flow.response = http.Response.make(
                 500,
                 "mitmproxy failed:<br> {}<br><br>{}".format(e, traceback.format_exc()),
                 {"Content-Type": "text/html"},

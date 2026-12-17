@@ -65,16 +65,18 @@ LOGGER.setLevel(logging.INFO)
 VISIBILITY_TIMEOUT_SECONDS = 18000
 
 SCAN_CATALOG = {
+    "db_backup": {"scan": "db_backup", "count": 1},
     "dnsmonitor": {"scan": "dnsmonitor", "count": 1},
     "dnstwist": {"scan": "dnstwist", "count": 142},
     # Default high so unspecified COUNT uses all valid Flare keys (clamped later).
-    "flare_events": {"scan": "flare_events", "count": 50},
     "flare_creds": {"scan": "flare_creds", "count": 50},
+    "flare_events": {"scan": "flare_events", "count": 50},
     "flare_ident_prune": {"scan": "flare_ident_prune", "count": 1},
     "flare_ident_refresh": {"scan": "flare_ident_refresh", "count": 1},
     "intelx": {"scan": "intelx", "count": 10},
     "shodan": {"scan": "shodan", "count": 3, "apiKeys": ""},
     "shodan_top_cves": {"scan": "shodan_top_cves", "count": 3, "apiKeys": ""},
+    "ip_status_refresh": {"scan": "ip_status_refresh", "count": 1},
 }
 
 ORG_BATCH_SHORTCUTS = frozenset({"all", "DEMO"})
@@ -423,6 +425,13 @@ def start_fargate_tasks(
         ]
 
         LOGGER.info("Starting %d Fargate task(s) for %s", count, scan_name)
+        # Request 50 GiB of ephemeral storage for db_backup, otherwise, use the default 20 GiB
+        overrides: dict[str, Any] = {
+            "containerOverrides": [{"name": "main", "environment": environment}],
+        }
+        if scan_name == "db_backup":
+            # db_backup needs extra storage for backup files
+            overrides["ephemeralStorage"] = {"sizeInGiB": 50}
         response = ecs_client.run_task(
             cluster=cluster,
             taskDefinition=task_definition,
@@ -436,9 +445,7 @@ def start_fargate_tasks(
             platformVersion="1.4.0",
             launchType="FARGATE",
             count=count,
-            overrides={
-                "containerOverrides": [{"name": "main", "environment": environment}]
-            },
+            overrides=overrides,
         )
         failures = response.get("failures", [])
         if failures:
@@ -512,6 +519,7 @@ def start_local_docker_workers(
                 "DNSMONITOR_CLIENT_SECRET": os.getenv("DNSMONITOR_CLIENT_SECRET", None),
                 "FLARE_TENANT_ID": os.getenv("FLARE_TENANT_ID", ""),
                 "SHODAN_ORG_EXCEPTION": os.getenv("SHODAN_ORG_EXCEPTION", None),
+                "DB_BACKUP_BUCKET_NAME": os.getenv("DB_BACKUP_BUCKET_NAME", ""),
             }
             if worker_api_key is not None:
                 environment.update(worker_key_env(scan_name, worker_api_key))

@@ -62,7 +62,7 @@ def send_invite_email(email, organization=None):
 
 
 def send_email(recipient, subject, body):
-    """Send an email using AWS SES."""
+    """Send an email using AWS SES and return whether it was accepted."""
     if not IS_DMZ:
         session = BotoCoreSession()
         session.set_config_variable("ca_bundle", ensure_zscaler_cert_downloaded())
@@ -80,8 +80,10 @@ def send_email(recipient, subject, body):
     try:
         ses_client.send_email(**email_params)
         LOGGER.info("Email sent to %s", recipient)
+        return True
     except ClientError as e:
         LOGGER.error("Error sending email: %s", e)
+        return False
 
 
 def send_registration_approved_email(

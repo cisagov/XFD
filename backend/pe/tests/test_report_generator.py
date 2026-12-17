@@ -1,7 +1,9 @@
 """Tests for pe-reports report_generator and related report pipeline helpers."""
 
 # Standard Python Libraries
+from collections import defaultdict
 import datetime
+from io import BytesIO
 import logging
 import os
 import sys
@@ -20,9 +22,11 @@ os.environ.setdefault("DATABASE_PASSWORD", "_".join(("test", "value")))
 # Third-Party Libraries
 from botocore.exceptions import ClientError
 import fitz
-from pe_reports import report_generator
+import pandas
+from pe_reports import report_generator, reportlab_generator
 from pe_reports._version import __version__
 from pe_reports.data import db_query
+from reportlab.platypus import Frame, PageTemplate, Spacer
 
 
 def _sample_org(*, premium=False, code="DHS", name="Department of Homeland Security"):
@@ -68,6 +72,53 @@ def _init_return_values(tmpdir, org_code, end_date):
         vuln_xlsx,
         mi_xlsx,
     )
+
+
+class ReportPaginationTests(unittest.TestCase):
+    """Exercise frame boundaries with the spacers placed by the report generator."""
+
+    def test_spacers_can_be_postponed_on_two_full_pages(self):
+        """Build three pages when two report spacers each encounter a full frame."""
+        # Only the spacer placements matter here. All counts are zero and the
+        # charts and tables are omitted from the boundary document below.
+        report_data = defaultdict(
+            int,
+            filename=BytesIO(),
+            department="Test",
+            dateRange="December",
+            breach_table=pandas.DataFrame(columns=["Breach Name"]),
+            verif_vulns=pandas.DataFrame({"CVE": pandas.Series(dtype=str)}),
+            breach_appendix=[],
+            verif_vulns_summary=[],
+        )
+        with (
+            patch.object(reportlab_generator, "get_image"),
+            patch.object(reportlab_generator, "format_table"),
+            patch.object(reportlab_generator.MyDocTemplate, "multiBuild") as build,
+        ):
+            reportlab_generator.report_gen(report_data)
+        story = build.call_args.args[0]
+        spacers = [
+            item
+            for item in story
+            if isinstance(item, reportlab_generator.ConditionalSpacer)
+        ]
+
+        output = BytesIO()
+        document = reportlab_generator.MyDocTemplate(output)
+        frame_height = 100
+        frame = Frame(0, 0, 100, frame_height, topPadding=0, bottomPadding=0)
+        document.addPageTemplates(PageTemplate(id="boundary", frames=[frame]))
+        document.multiBuild(
+            [
+                Spacer(1, frame_height),
+                spacers[0],
+                Spacer(1, frame_height - spacers[0].height),
+                spacers[1],
+            ]
+        )
+        with fitz.open(stream=output.getvalue(), filetype="pdf") as rendered:
+            self.assertEqual(rendered.page_count, 3)
 
 
 class ShouldUploadToS3Tests(unittest.TestCase):

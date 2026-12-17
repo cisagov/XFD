@@ -18,7 +18,7 @@ django.setup()
 # Third-Party Libraries
 from xfd_api.helpers.email import ensure_zscaler_cert_downloaded
 from xfd_api.helpers.getScanOrganizations import get_scan_organizations
-from xfd_api.schema_models.scan import SCAN_SCHEMA
+from xfd_api.schema_models.scan import DATABRICKS_SCANS, SCAN_SCHEMA
 from xfd_api.tasks.scanExecution import handler as scan_execution_handler
 
 # Import Django models and helper functions
@@ -26,6 +26,9 @@ from xfd_mini_dl.models import Organization, Scan, ScanTask
 
 IS_DMZ = os.getenv("IS_DMZ", "0") == "1"
 LOGGER = logging.getLogger("xfd_api.tasks.scheduler")
+LARGE_MESSAGE_SCANS = ["port_scan_pull", "ticket_pull", "vuln_scan_pull", "cve_pull"]
+# Number of orgs per pull message; each message triggers one Databricks query
+PULL_ORG_BATCH_SIZE = int(os.getenv("PULL_ORG_BATCH_SIZE", "10"))
 
 
 def safe_parse_arguments(arg_str):
@@ -98,6 +101,9 @@ class Scheduler:
                 scan.save()
                 LOGGER.info("Updated scan: manual_run_pending set to False")
 
+                if scan.name in DATABRICKS_SCANS:
+                    self.launch_ingest_scan(scan)
+
             except Exception as e:
                 LOGGER.error("Error invoking scanExecution: %s", e)
 
@@ -132,7 +138,9 @@ class Scheduler:
             QueueName=queue_name,
             Attributes={
                 "VisibilityTimeout": "18000",
-                "MaximumMessageSize": "262144",
+                "MaximumMessageSize": "262144"
+                if scan.name not in LARGE_MESSAGE_SCANS
+                else "1048576",  # Maximum message size in bytes
                 "MessageRetentionPeriod": "604800",
             },
         )
@@ -141,20 +149,26 @@ class Scheduler:
         # Check queue URL
         LOGGER.info("Queue URL: %s", queue_url)
 
-        # Send organizations to the queue in batches of 10
-        batch_size = 10
-        org_batches = [
-            filtered_orgs[i : i + batch_size]
-            for i in range(0, len(filtered_orgs), batch_size)
+        # Each SQS message carries PULL_ORG_BATCH_SIZE orgs (one Databricks query per message)
+        _sqs_send_limit = 10  # SQS send_message_batch API cap
+        org_msg_batches = [
+            filtered_orgs[i : i + PULL_ORG_BATCH_SIZE]
+            for i in range(0, len(filtered_orgs), PULL_ORG_BATCH_SIZE)
         ]
 
-        for batch in org_batches:
+        for i in range(0, len(org_msg_batches), _sqs_send_limit):
             entries = [
                 {
-                    "Id": str(i),  # Unique identifier for the batch request
-                    "MessageBody": json.dumps({"org": org.name, "id": str(org.id)}),
+                    "Id": str(j),
+                    "MessageBody": json.dumps(
+                        {
+                            "orgs": [
+                                {"name": org.name, "id": str(org.id)} for org in batch
+                            ]
+                        }
+                    ),
                 }
-                for i, org in enumerate(batch)
+                for j, batch in enumerate(org_msg_batches[i : i + _sqs_send_limit])
             ]
 
             try:
@@ -169,6 +183,13 @@ class Scheduler:
                     )
             except Exception as e:
                 LOGGER.error("Error sending message batch: %s", e)
+
+        LOGGER.info(
+            "Org queue populated | scan=%s | queue=%s | org_count=%d",
+            scan.name,
+            queue_url,
+            len(filtered_orgs),
+        )
 
         # Parse arguments from JSON string to dict
         args = {}
@@ -201,8 +222,51 @@ class Scheduler:
             scan.save()
             LOGGER.info("Updated scan: manual_run_pending set to False")
 
+            if scan.name in DATABRICKS_SCANS:
+                self.launch_ingest_scan(scan)
+
         except Exception as e:
             LOGGER.error("Error invoking scanExecution: %s", e)
+
+    def launch_ingest_scan(self, pull_scan):
+        """Start the ingest scan paired with a Databricks pull scan."""
+        ingest_name = DATABRICKS_SCANS[pull_scan.name]
+        ingest_scan = Scan.objects.filter(name=ingest_name).first()
+        if not ingest_scan:
+            LOGGER.warning(
+                "No Scan row named %s; ingest not started for %s. "
+                "Create it to process the queued rows.",
+                ingest_name,
+                pull_scan.name,
+            )
+            return
+        if not ingest_scan.concurrent_tasks:
+            LOGGER.warning(
+                "Scan %s has concurrent_tasks=0; ingest not started for %s.",
+                ingest_name,
+                pull_scan.name,
+            )
+            return
+
+        event_payload = {
+            "scanId": str(ingest_scan.id),
+            "scanType": ingest_name,
+            "desiredCount": ingest_scan.concurrent_tasks,
+            "organizations": [],
+            "arguments": {},
+        }
+        try:
+            response = scan_execution_handler(event_payload, None)
+            LOGGER.info(
+                "Ingest scan %s started for %s: %s",
+                ingest_name,
+                pull_scan.name,
+                response,
+            )
+            ingest_scan.last_run = timezone.now()
+            ingest_scan.save()
+        except Exception as e:
+            LOGGER.error("Error starting ingest scan %s: %s", ingest_name, e)
 
     def should_run_scan(self, scan, organization=None):
         """
@@ -256,7 +320,11 @@ class Scheduler:
 
     def run(self):
         """Execute scans based on their configurations."""
+        ingest_scan_names = set(DATABRICKS_SCANS.values())
         for scan in self.scans:
+            # Launched by their pull scan
+            if scan.name in ingest_scan_names:
+                continue
             if getattr(scan, "concurrent_tasks", 0):
                 self.launch_scan_execution(scan)
 

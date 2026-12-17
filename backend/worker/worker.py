@@ -18,6 +18,7 @@ django.setup()
 
 # Third-Party Libraries
 # Django-Dependant Imports
+from django.db import close_old_connections
 from xfd_api.helpers.email import ensure_zscaler_cert_downloaded
 from xfd_api.schema_models.scan import SCAN_SCHEMA
 from xfd_api.tasks.helpers.log_scan_result import log_scan_result
@@ -48,7 +49,10 @@ def get_message(queue_url):
     """Retrieve a message from the queue (ElasticMQ or AWS SQS)."""
     try:
         response = sqs.receive_message(
-            QueueUrl=queue_url, MaxNumberOfMessages=1, WaitTimeSeconds=5
+            QueueUrl=queue_url,
+            MaxNumberOfMessages=1,
+            WaitTimeSeconds=5,
+            AttributeNames=["ApproximateReceiveCount"],
         )
         messages = response.get("Messages", [])
         return messages[0] if messages else None
@@ -72,6 +76,86 @@ def process_message(message_data):
     except Exception:
         LOGGER.error("Error processing message data.")
         return {"org": message_data.get("Body")}
+
+
+def run_queue_consumer(scan_fn, command_options, queue_url, log_context):
+    """Pass each queue message to the handler; exit after the idle timeout."""
+    idle_timeout = int(os.getenv("QUEUE_CONSUMER_IDLE_TIMEOUT_SECONDS", "3600"))
+    last_message_at = time.monotonic()
+    processed = 0
+    failed = 0
+
+    LOGGER.info(
+        "Queue consumer started | queue=%s | idle_timeout_seconds=%d",
+        queue_url,
+        idle_timeout,
+    )
+
+    while True:
+        log_context.update(organization_name=None, organization_id=None)
+
+        poll_started_at = time.monotonic()
+        message_data = get_message(queue_url)
+        if not message_data:
+            # Instant return means the receive failed (e.g. no queue yet)
+            if time.monotonic() - poll_started_at < 1:
+                time.sleep(5)
+            idle_seconds = time.monotonic() - last_message_at
+            if idle_seconds >= idle_timeout:
+                LOGGER.info(
+                    "Queue consumer idle timeout reached | idle_seconds=%.0f | "
+                    "processed=%d | failed=%d",
+                    idle_seconds,
+                    processed,
+                    failed,
+                )
+                return
+            continue
+
+        last_message_at = time.monotonic()
+        message = process_message(message_data)
+        org_id = message.get("org_id")
+        log_context.update(
+            organization_name=message.get("org_acronym"), organization_id=org_id
+        )
+
+        task_options = dict(command_options)
+        task_options.update(message)
+
+        try:
+            # Drop connections closed while idle
+            close_old_connections()
+
+            # No log_scan_result: one row per message is too noisy
+            scan_fn(task_options)
+
+            receipt_handle = message_data.get("ReceiptHandle")
+            if receipt_handle:
+                delete_message(queue_url, receipt_handle)
+            else:
+                LOGGER.warning("No ReceiptHandle found; cannot delete message.")
+            processed += 1
+            LOGGER.info(
+                "Queue message processed and deleted | message_id=%s | "
+                "receive_count=%s | processed_total=%d",
+                message_data.get("MessageId"),
+                (message_data.get("Attributes") or {}).get("ApproximateReceiveCount"),
+                processed,
+            )
+
+        except FatalScanError as e:
+            LOGGER.critical("Fatal scan error: %s", e)
+            LOGGER.critical("Stopping worker; leaving messages in queue")
+            sys.exit(1)
+
+        except Exception:
+            failed += 1
+            LOGGER.exception(
+                "Error processing queue message; leaving it for redelivery | "
+                "message_id=%s | receive_count=%s",
+                message_data.get("MessageId"),
+                (message_data.get("Attributes") or {}).get("ApproximateReceiveCount"),
+            )
 
 
 def main():
@@ -140,6 +224,21 @@ def main():
     except ModuleNotFoundError:
         LOGGER.exception("No task handler found for scan name: %s", scan_name)
         raise ValueError
+
+    # Checked before global_scan, which consumers also set
+    if getattr(scan_schema, "queue_consumer", False):
+        consumer_queue_url = command_options.get("SERVICE_QUEUE_URL")
+        if not consumer_queue_url:
+            LOGGER.error("SERVICE_QUEUE_URL not set in command options. Exiting.")
+            sys.exit(1)
+        if os.getenv("IS_LOCAL"):
+            consumer_queue_url = (
+                "http://localhost:9324/000000000000/{}-{}-queue".format(
+                    "dev", scan_name
+                )
+            )
+        run_queue_consumer(scan_fn, command_options, consumer_queue_url, log_context)
+        sys.exit(0)
 
     # If global_scan, run the scan one time and exit without queue polling.
     if getattr(scan_schema, "global_scan", False):
@@ -267,22 +366,34 @@ def main():
             break
 
         message = process_message(message_data)
-        org = message.get("org")
-        org_id = message.get("id")
-        if not org:
-            LOGGER.error("Invalid message format. Skipping.")
-            continue
 
-        log_context.update(organization_name=org, organization_id=org_id)
-        LOGGER.info("Processing organization: %s", org)
-        task_options = dict(command_options)
-        task_options.update(
-            {
-                "organizationName": org,
-                "organizationId": org_id,
-                "organizations": [],
-            }
-        )
+        # Support batch format {"orgs": [{name, id}, ...]} and legacy {"org": name, "id": id}
+        orgs = message.get("orgs")
+        if orgs:
+            log_context.update(
+                organization_name=f"[{len(orgs)} orgs]", organization_id=None
+            )
+            LOGGER.info("Processing org batch | count=%d", len(orgs))
+            task_options = dict(command_options)
+            task_options.update(message)
+            org_id_for_log = None
+        else:
+            org = message.get("org")
+            org_id = message.get("id")
+            if not org:
+                LOGGER.error("Invalid message format. Skipping.")
+                continue
+            log_context.update(organization_name=org, organization_id=org_id)
+            LOGGER.info("Processing organization: %s", org)
+            task_options = dict(command_options)
+            task_options.update(
+                {
+                    "organizationName": org,
+                    "organizationId": org_id,
+                    "organizations": [],
+                }
+            )
+            org_id_for_log = org_id
 
         try:
             result = scan_fn(task_options)
@@ -295,12 +406,13 @@ def main():
                 http_status = None
                 message_body = str(result)
 
-            log_scan_result(
-                scan_id=task_options.get("scanId"),
-                organization_id=task_options.get("organizationId"),
-                http_status=http_status,
-                message=message_body,
-            )
+            if org_id_for_log is not None:
+                log_scan_result(
+                    scan_id=task_options.get("scanId"),
+                    organization_id=org_id_for_log,
+                    http_status=http_status,
+                    message=message_body,
+                )
             # Delete message after processing
             receipt_handle = message_data.get("ReceiptHandle")
             if receipt_handle:
@@ -315,7 +427,7 @@ def main():
             sys.exit(1)
 
         except Exception as e:
-            LOGGER.error("Error processing %s: %s", org, e)
+            LOGGER.error("Error processing org batch: %s", e)
         time.sleep(1)
 
 

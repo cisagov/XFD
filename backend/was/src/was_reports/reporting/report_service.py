@@ -114,11 +114,16 @@ def generate_unencrypted_report(
                 parsed_report,
                 current_time,
             )
+            severity_rows = report_metrics.grouped_severity_rows(parsed_report)
+            severity_totals = report_metrics.severity_totals_from_rows(
+                counts for name, counts in severity_rows
+            )
             generated_artifacts = report_artifacts.generate_report_artifacts(
                 report_xml=parsed_report,
                 stakeholder_tag=stakeholder_tag,
                 asset_directory=paths.asset_directory,
                 client=client,
+                severity_rows=severity_rows,
             )
         chart_renderer.render_report_charts(
             finding_metrics=finding_metrics,

@@ -1,15 +1,3 @@
-ALTER TABLE public.cidrs
-    ALTER COLUMN cidr_uid SET DEFAULT gen_random_uuid();
-
-ALTER TABLE public.sub_domains
-    ALTER COLUMN sub_domain_uid SET DEFAULT gen_random_uuid();
-
-ALTER TABLE public.ips_subs
-    ALTER COLUMN ips_subs_uid SET DEFAULT gen_random_uuid();
-
-ALTER TABLE public.root_domains
-    ALTER COLUMN root_domain_uid SET DEFAULT gen_random_uuid();
-
 CREATE OR REPLACE FUNCTION public.insert_cidr(
     arg_net inet,
     arg_org_uid uuid,

@@ -65,8 +65,8 @@ class ReportTemplateDataTests(unittest.TestCase):
         self.assertEqual(template_data["StartDate"], "26 Aug 2026")
         self.assertEqual(template_data["SecurityRisk"], "High")
         self.assertEqual(template_data["RiskColor"], "CB0000")
-        self.assertEqual(template_data["lev1"], "6")
-        self.assertEqual(template_data["lev5"], "6")
+        self.assertEqual(template_data["lev1"], "0")
+        self.assertEqual(template_data["lev5"], "1")
 
     def test_external_summary_cannot_inject_latex(self) -> None:
         """Escape raw Qualys summary values before rendering trusted markup."""

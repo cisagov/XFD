@@ -12,6 +12,7 @@ from was_mailer.message import AnalystRecipientError, approved_analyst_recipient
 from was_reports.commands.batch_runner import run_recent_scan_reports
 from was_reports.commands.test_replay import main as run_test_replay
 from was_reports.data.manual_recovery import (
+    HTTP_ERROR_400,
     PASSWORD_VALIDATION,
     QUALYS_READ_TIMEOUT,
     RECOVERY_CAUSES,
@@ -50,7 +51,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Preview or recover explicit tracker failures caused only by an old "
-            "password rule or a safe Qualys read timeout."
+            "password rule, a safe Qualys read timeout, or a transient HTTP 400 error."
         )
     )
     parser.add_argument("--tracker-ids", required=True, type=tracker_ids)
@@ -213,6 +214,7 @@ if __name__ == "__main__":
 
 
 __all__ = [
+    "HTTP_ERROR_400",
     "PASSWORD_VALIDATION",
     "QUALYS_READ_TIMEOUT",
     "main",

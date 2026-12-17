@@ -52,15 +52,6 @@ def _get_client():
         server_hostname = os.environ.get("DATABRICKS_SERVER_HOSTNAME")
         client_id = os.environ.get("DATABRICKS_CLIENT_ID")
         client_secret = os.environ.get("DATABRICKS_CLIENT_SECRET")
-        # MODIFIED: fail fast with a clear message instead of letting a
-        # missing value reach WorkspaceClient(). When one of these (or
-        # DATABRICKS_WAREHOUSE_ID, checked here too since query_databricks()
-        # needs it right after client init) is unset, the SDK's own config
-        # resolution falls through to a different auth/host source instead
-        # of using the explicit `host=` string below, and eventually raises
-        # requests.exceptions.MissingSchema: "Invalid URL 'None': No scheme
-        # supplied" - an opaque error that never names which env var is
-        # actually missing. This check surfaces that immediately.
         missing = [
             name
             for name, value in (
@@ -93,13 +84,7 @@ def _reset_client():
 
 
 def _infer_statement_param(name: str, value: Any) -> StatementParameterListItem:
-    """Best-effort mapping of a Python value to a Databricks named statement parameter.
-
-    Type strings follow Databricks SQL type names (INT, STRING, TIMESTAMP,
-    BOOLEAN, DECIMAL(p,s), ...). If a value's type isn't recognized here it's
-    passed as a plain string, matching Databricks' own default when no `type`
-    is given.
-    """
+    """Map a Python value to a Databricks named statement parameter."""
     if value is None:
         return StatementParameterListItem(name=name, value=None)
     if isinstance(value, bool):
@@ -109,38 +94,19 @@ def _infer_statement_param(name: str, value: Any) -> StatementParameterListItem:
     if isinstance(value, float):
         return StatementParameterListItem(name=name, value=str(value), type="DOUBLE")
     if isinstance(value, (datetime.datetime, datetime.date)):
-        # MODIFIED: naive datetimes are treated as UTC explicitly before
-        # calling isoformat(). to_utc_naive() (datetime_utils.py) deliberately
-        # strips tzinfo after converting to UTC - that contract made sense for
-        # the old databricks-sql-connector's typed-param binding, but a naive
-        # .isoformat() string sent as a Databricks TIMESTAMP parameter has no
-        # UTC offset in it, leaving it ambiguous whether the warehouse
-        # interprets it as UTC or session-local time. This is the one place
-        # that actually serializes datetimes for the API, so the UTC
-        # assumption is made explicit right here rather than changing
-        # to_utc_naive()'s contract for every other caller.
+        # Naive datetimes are assumed UTC; make it explicit before serializing.
         if isinstance(value, datetime.datetime) and value.tzinfo is None:
             value = value.replace(tzinfo=datetime.timezone.utc)
         return StatementParameterListItem(
             name=name, value=value.isoformat(), type="TIMESTAMP"
         )
-    # MODIFIED: explicit type="STRING" instead of leaving `type` unset.
-    # Per Databricks' own docs an omitted type is "interpreted as a string"
-    # anyway, so this shouldn't change behavior - but it removes any
-    # ambiguity around how an empty string (e.g. the CVE sync's keyset
-    # last_key="" on its first page) is typed/serialized, which was raised
-    # while debugging why a query returns rows manually but not via the app.
     return StatementParameterListItem(name=name, value=str(value), type="STRING")
 
 
 def _build_parameters(
     params: Optional[List[Any]],
 ) -> Optional[List[StatementParameterListItem]]:
-    """Convert a positional params list into :p0, :p1, ... named parameters.
-
-    Caller's query text must already reference :p0, :p1, ... in the same
-    order as this list - params[i] always maps to marker :p{i}.
-    """
+    """Convert a positional params list to :p0, :p1, ... named parameters."""
     if not params:
         return None
     return [_infer_statement_param(f"p{i}", value) for i, value in enumerate(params)]
@@ -177,13 +143,7 @@ def _download_external_rows(external_links) -> List[list]:
 
 
 def _fetch_all_rows(client, statement_id: str, first_result) -> List[list]:
-    """
-    Fetch all Databricks result chunks.
-
-    Supports both INLINE and EXTERNAL_LINKS result dispositions. The CVE scan
-    normally uses EXTERNAL_LINKS to avoid Statement Execution API inline-size
-    limits.
-    """
+    """Fetch all Databricks result chunks (INLINE and EXTERNAL_LINKS dispositions)."""
     if first_result is None:
         return []
 
@@ -218,27 +178,21 @@ def _fetch_all_rows(client, statement_id: str, first_result) -> List[list]:
 
 @cloudwatch_metric()
 def query_databricks(query, params=None):
-    """Execute a query on Databricks via the Statement Execution API and return results as list of dicts.
+    """Execute a parameterized query via the Databricks Statement Execution API.
 
-    IMPORTANT: `query` must use Databricks named parameter markers (:p0, :p1,
-    ...) - NOT `?`. See module-level note at the top of this file for why.
-    `params` is still passed positionally as a list, matching every existing
-    call site; params[i] is bound to marker :p{i}.
+    Use named markers (:p0, :p1, ...) in query text; pass values positionally in params.
     """
     query_name = str(query)[:120].replace("\n", " ")
     rows_returned = 0
 
-    for attempt in range(5):  # retry up to 5 times
+    for attempt in range(5):
         start = time.perf_counter()
         success = True
         try:
             client = _get_client()
             parameter_items = _build_parameters(params)
 
-            # Matches the working pattern from the verified test script:
-            # wait_timeout="0s" (don't block server-side) + explicit client-side
-            # polling loop via get_statement(), rather than relying on the
-            # server's synchronous-with-fallback behavior at a longer timeout.
+            # wait_timeout="0s" with client-side polling avoids server timeout ambiguity.
             response = client.statement_execution.execute_statement(
                 statement=query,
                 warehouse_id=_WAREHOUSE_ID,
@@ -283,18 +237,11 @@ def query_databricks(query, params=None):
             return dict_results  # success -> return immediately
 
         except QueryError:
-            # Already a terminal, well-formed error (bad SQL, statement failed,
-            # timed out waiting) - don't retry, don't re-wrap.
             success = False
             raise
 
         except Exception as e:
             success = False
-            # Best-effort heuristic for transient/retryable errors, mirroring
-            # the previous connector-based version. The exact exception types
-            # raised by databricks-sdk for network/auth-token issues were not
-            # verified against a live SDK install here - treat this check as
-            # approximate and revisit once real error behavior is observed.
             if "connection" in str(e).lower() or "timeout" in str(e).lower():
                 sleep = 2**attempt
                 LOGGER.warning(
@@ -352,12 +299,6 @@ def fetch_from_databricks(query):
         )
         return result
     except Exception as e:
-        # MODIFIED: was LOGGER.info(...) - a real query_databricks() failure
-        # (permissions, catalog/schema access, param binding, etc.) was being
-        # logged at INFO with no traceback and then silently turned into an
-        # empty list, indistinguishable from "genuinely zero matching rows"
-        # to every caller. LOGGER.exception() captures the real traceback so
-        # the actual cause shows up in the logs instead of disappearing.
         LOGGER.exception("Error fetching data from Databricks: %s", e)
         LOGGER.info("Erroneous query: %s", query)
         return []
@@ -387,13 +328,7 @@ def fetch_in_chunks_keyset_frozen(
     chunk_size: int = 500_000,
     owners: list[str] | None = None,
 ):
-    """
-    Keyset pagination over a fixed window with ORDER BY (time_col, _id).
-
-    Databricks equivalent of the Redshift version's `owner = ANY(%s)` filter,
-    expressed as an `owner IN (:pN, :pN, ...)` clause - the Statement
-    Execution API has no array-parameter equivalent to Postgres' ANY(array).
-    """
+    """Keyset-paginate a time-windowed table, optionally filtered by owner."""
     last_time = None
     last_id = None
     start_param = to_utc_naive(start_dt)
@@ -454,13 +389,7 @@ def fetch_in_chunks_keyset_frozen_bulk(
     chunk_size: int = 500_000,
     org_acronyms: list[str] | None = None,
 ):
-    """
-    Keyset pagination over a fixed window with ORDER BY (time_col, _id).
-
-    Filters by multiple org acronyms using an IN clause, built with named
-    :pN parameter markers (see fetch_in_chunks_keyset_frozen's note on why -
-    the Statement Execution API doesn't support `?` or array parameters).
-    """
+    """Keyset-paginate a time-windowed table filtered by org acronym list."""
     last_time = None
     last_id = None
     start_param = to_utc_naive(start_dt)
@@ -519,20 +448,8 @@ def fetch_in_chunks_keyset_frozen_bulk(
         yield chunk
 
 
-# Used for loading test data from file for vuln_scans, port_scans, hosts, tickets
 def load_test_data(data_set: str) -> list:
-    """Load test data from local files for scanning simulations.
-
-    Args:
-        data_set (str): The type of data set to load (e.g., "requests", "vuln_scan").
-
-    Returns:
-        list: The parsed JSON data from the file.
-
-    Raises:
-        ValueError: If an unknown data_set is provided.
-        FileNotFoundError: If the specified file does not exist.
-    """
+    """Load local sample data for IS_LOCAL development runs."""
     file_paths = {
         "requests": "~/Downloads/requests_full_redshift.json",
         "vuln_scan": "~/Downloads/vuln_scan_sample.json",

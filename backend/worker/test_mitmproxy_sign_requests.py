@@ -56,3 +56,21 @@ def test_no_user_agent_or_signature_set():
         assert "User-Agent" not in f.request.headers
         assert "Date" not in f.request.headers
         assert "Signature" not in f.request.headers
+
+
+def test_signing_failure_returns_500_response():
+    """
+    This function tests that a signing failure is turned into a 500 response.
+
+    It creates an instance of the SignRequests class with an invalid private key, makes a request, and checks that
+    the request is answered with a 500 response instead of raising an exception.
+    """
+    sr = SignRequests(
+        key_id="crossfeed", public_key="", private_key="not a valid key", user_agent=""
+    )
+    with taddons.context():
+        f = tflow.tflow()
+        sr.request(f)
+        assert f.response is not None
+        assert f.response.status_code == 500
+        assert b"mitmproxy failed" in f.response.content

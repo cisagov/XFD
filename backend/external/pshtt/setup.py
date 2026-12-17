@@ -93,8 +93,8 @@ setup(
         "pytz>=2018.5",
         "requests>=2.18.4",
         "setuptools",
-        "sslyze==6.3.1",
-        "cryptography>=46.0.5",
+        "sslyze==7.0.0",
+        "cryptography>=50.0.0",
         "wget>=3.2",
     ],
     extras_require={

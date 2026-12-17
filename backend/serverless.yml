@@ -55,6 +55,18 @@ custom:
       - iniconfig
       - packaging
       - pluggy
+      - jmespath
+      - s3transfer
+      - markdown-it-py
+      - mdurl
+      - py
+      - watchfiles
+      - types-PyMySQL
+      - types-cffi
+      - types-pyOpenSSL
+      - types-redis
+      - types-setuptools
+      - click
 
   # Resource policies for GovCloud (Private) vs Non-GovCloud (Regional)
   privateResourcePolicy:

@@ -4,14 +4,16 @@
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Dict, Tuple, Union
+from typing import Dict, Iterable, Tuple, Union
 
 # Third-Party Libraries
 from dateutil.relativedelta import relativedelta
 
 # First-Party Libraries
 from was_reports.reporting.report_transformer import (
-    QUALYS_DATETIME_FORMAT,
+    OPEN_VULNERABILITY_STATUSES,
+    normalize_finding_status,
+    parse_finding_datetime,
     parse_report,
 )
 
@@ -66,13 +68,13 @@ class FindingMetrics:
 
 
 def risk_color(security_risk: str) -> str:
-    """Return the legacy report color for a Qualys security-risk label."""
+    """Return a six-digit report card color, using gray for unrated risks."""
     colors = {
         "High": "CB0000",
         "Medium": "FFC702",
         "Low": "32CB00",
     }
-    return colors.get(security_risk, "")
+    return colors.get(security_risk, "595959")
 
 
 def status_color(value: Union[str, int]) -> str:
@@ -80,12 +82,49 @@ def status_color(value: Union[str, int]) -> str:
     return "5e9732" if str(value) == "0" else "c41230"
 
 
+@dataclass
+class SensitiveContentCounts:
+    """Track status coverage and fixed findings without retaining sensitive data."""
+
+    classified: int = 0
+    fixed: int = 0
+    missing_status: bool = False
+
+    def record(self, finding) -> None:
+        """Classify one result using its direct STATUS, flagging unusable values."""
+        statuses = finding.findall("{*}STATUS")
+        if (
+            len(statuses) != 1
+            or next(statuses[0].iterchildren(), None) is not None
+            or not (statuses[0].text or "").strip()
+        ):
+            self.missing_status = True
+            return
+        self.classified += 1
+        if normalize_finding_status(statuses[0].text) == "FIXED":
+            self.fixed += 1
+
+    def excluding_fixed(self, reported_total: str) -> str:
+        """Return the nonfixed count, or N/A when the XML lacks complete detail."""
+        if self.missing_status or reported_total.strip() != str(self.classified):
+            return "N/A"
+        return str(self.classified - self.fixed)
+
+
 def calculate_summary_metrics(report_xml) -> SummaryMetrics:
     """Return global summary values from a Qualys WAS report."""
     report = parse_report(report_xml)
     generation_datetime = str(report.HEADER.GENERATION_DATETIME)
     security_risk = str(report.SUMMARY.GLOBAL_SUMMARY.SECURITY_RISK)
-    sensitive_content_count = str(report.SUMMARY.GLOBAL_SUMMARY.SENSITIVE_CONTENT)
+    sensitive_counts = SensitiveContentCounts()
+    for finding in report.xpath(
+        "./RESULTS/SENSITIVE_CONTENT_LIST/SENSITIVE_CONTENT | "
+        "./RESULTS/WEB_APPLICATION/SENSITIVE_CONTENT_LIST/SENSITIVE_CONTENT"
+    ):
+        sensitive_counts.record(finding)
+    sensitive_content_count = sensitive_counts.excluding_fixed(
+        str(report.SUMMARY.GLOBAL_SUMMARY.SENSITIVE_CONTENT)
+    )
     return SummaryMetrics(
         start_date=generation_datetime[:11],
         security_risk=security_risk,
@@ -99,22 +138,74 @@ def calculate_summary_metrics(report_xml) -> SummaryMetrics:
     )
 
 
-def calculate_severity_totals(report_xml) -> Tuple[str, str, str, str, str]:
-    """Sum Qualys summary-stat levels using the legacy severity ordering."""
+def increment_severity_count(counts: list[int], severity: str) -> None:
+    """Count one open finding, rejecting severity values outside levels 1–5."""
+    if severity not in ("1", "2", "3", "4", "5"):
+        raise ValueError("Open Qualys finding has an invalid severity level.")
+    counts[int(severity) - 1] += 1
+
+
+def missing_application_names(
+    result_names: Iterable[str], appendix_names: Iterable[str]
+) -> Iterable[str]:
+    """Yield appendix names without a result container, matching names by occurrence."""
+    remaining = Counter(result_names)
+    for name in appendix_names:
+        if remaining[name]:
+            remaining[name] -= 1
+        else:
+            yield name
+
+
+def grouped_severity_rows(report_xml) -> list[tuple[str, list[int]]]:
+    """Count open findings per grouped application using the QID glossary."""
     report = parse_report(report_xml)
+    if report.xpath("./RESULTS/VULNERABILITY_LIST/VULNERABILITY"):
+        raise ValueError("Flat Qualys findings require verified application ownership.")
+    definitions = {
+        str(entry.QID): entry for entry in report.xpath("./GLOSSARY/QID_LIST/QID")
+    }
+    rows = []
+    for application in report.xpath("./RESULTS/WEB_APPLICATION"):
+        counts = [0, 0, 0, 0, 0]
+        for finding in application.xpath("./VULNERABILITY_LIST/VULNERABILITY"):
+            if (
+                normalize_finding_status(str(finding.STATUS))
+                in OPEN_VULNERABILITY_STATUSES
+            ):
+                increment_severity_count(
+                    counts, str(definitions[str(finding.QID)].SEVERITY)
+                )
+        rows.append((str(application.NAME), counts))
+    missing_names = missing_application_names(
+        (name for name, counts in rows),
+        (str(name) for name in report.xpath("./APPENDIX/WEB_APPLICATION/NAME")),
+    )
+    rows.extend((name, [0] * 5) for name in missing_names)
+    return rows
+
+
+def severity_totals_from_rows(
+    rows: Iterable[list[int]],
+) -> Tuple[str, str, str, str, str]:
+    """Sum the five columns of Attachment 2 for the section 4.2 table."""
     totals = [0, 0, 0, 0, 0]
-    for summary_stat in report.xpath("./SUMMARY/SUMMARY_STATS/SUMMARY_STAT"):
-        for severity_index in range(5):
-            level_name = "LEVEL{}".format(severity_index + 1)
-            totals[severity_index] += int(
-                summary_stat.xpath("./{}".format(level_name))[0]
-            )
+    for counts in rows:
+        for index, count in enumerate(counts):
+            totals[index] += count
     return (
         str(totals[0]),
         str(totals[1]),
         str(totals[2]),
         str(totals[3]),
         str(totals[4]),
+    )
+
+
+def calculate_severity_totals(report_xml) -> Tuple[str, str, str, str, str]:
+    """Return severity totals for open findings in grouped report XML."""
+    return severity_totals_from_rows(
+        counts for name, counts in grouped_severity_rows(report_xml)
     )
 
 
@@ -133,8 +224,7 @@ def increment_monthly_counts(
     current_time: datetime,
 ) -> None:
     """Apply the legacy cumulative month comparison to one finding date."""
-    parsed_datetime = datetime.strptime(finding_datetime, QUALYS_DATETIME_FORMAT)
-    parsed_datetime = parsed_datetime.replace(tzinfo=timezone.utc)
+    parsed_datetime = parse_finding_datetime(finding_datetime)
     resolved_current_time = current_time
     if resolved_current_time.tzinfo is None:
         resolved_current_time = resolved_current_time.replace(tzinfo=timezone.utc)
@@ -157,6 +247,34 @@ def qid_classifications(report) -> Tuple[Dict[str, str], Dict[str, str]]:
     return groups, owasp_categories
 
 
+def count_classifications(
+    qid_counts: Counter, qid_groups: Dict[str, str], qid_owasp: Dict[str, str]
+) -> Tuple[Dict[str, int], Dict[str, int]]:
+    """Count nonfixed findings using legacy codes or Qualys display values.
+
+    Qualified OWASP codes must refer to 2025, the edition used by the chart.
+    Unknown and absent classifications leave their respective counts unchanged.
+    """
+    group_counts = {label: 0 for label in GROUP_LABELS.values()}
+    owasp_counts = {label: 0 for label in OWASP_LABELS.values()}
+    owasp_codes = {
+        "A" + code[1:].zfill(2): label for code, label in OWASP_LABELS.items()
+    }
+    owasp_codes.update(OWASP_LABELS)
+    for qid, count in qid_counts.items():
+        group = qid_groups.get(qid, "").strip()
+        group_label = GROUP_LABELS.get(group, group)
+        if group_label in group_counts:
+            group_counts[group_label] += count
+        code, separator, description = qid_owasp.get(qid, "").strip().partition(":")
+        if separator and description.strip().partition(" ")[0] != "2025":
+            continue
+        owasp_label = owasp_codes.get(code)
+        if owasp_label:
+            owasp_counts[owasp_label] += count
+    return group_counts, owasp_counts
+
+
 def calculate_finding_metrics(
     report_xml,
     current_time: datetime,
@@ -175,7 +293,7 @@ def calculate_finding_metrics(
     for vulnerability in report.xpath(
         "./RESULTS/WEB_APPLICATION/VULNERABILITY_LIST/VULNERABILITY"
     ):
-        status = str(vulnerability.STATUS)
+        status = normalize_finding_status(str(vulnerability.STATUS))
         if status == "FIXED":
             fixed_count += 1
             increment_monthly_counts(
@@ -200,15 +318,9 @@ def calculate_finding_metrics(
         qid_counts[str(vulnerability.QID)] += 1
 
     qid_groups, qid_owasp = qid_classifications(report)
-    group_counts = {label: 0 for label in GROUP_LABELS.values()}
-    owasp_counts = {label: 0 for label in OWASP_LABELS.values()}
-    for qid, count in qid_counts.items():
-        group_label = GROUP_LABELS.get(qid_groups.get(qid, ""))
-        if group_label:
-            group_counts[group_label] += count
-        owasp_label = OWASP_LABELS.get(qid_owasp.get(qid, "None"))
-        if owasp_label:
-            owasp_counts[owasp_label] += count
+    group_counts, owasp_counts = count_classifications(
+        qid_counts, qid_groups, qid_owasp
+    )
 
     return FindingMetrics(
         group_counts=group_counts,

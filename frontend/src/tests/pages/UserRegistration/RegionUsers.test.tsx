@@ -14,7 +14,8 @@ import { ENDPOINTS } from '@/constants/endpoints';
 // Pages
 import { RegionUsers } from '@/pages/UserRegistration/RegionUsers';
 
-const REGISTRATION_USERS_REFRESH_INTERVAL_MS = 30_000;
+// Types
+import { User } from '@/types';
 
 vi.mock('@mui/x-data-grid', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@mui/x-data-grid')>();
@@ -88,20 +89,14 @@ describe('RegionUsers', () => {
   const apiDelete = vi.fn();
 
   beforeEach(() => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
     apiGet.mockResolvedValue([]);
-    Object.defineProperty(document, 'hidden', {
-      configurable: true,
-      value: false
-    });
   });
 
   afterEach(() => {
-    vi.useRealTimers();
     vi.clearAllMocks();
   });
 
-  it('refetches pending and current users on the refresh interval', async () => {
+  it('makes two requests on initial load — one pending, one current', async () => {
     render(<RegionUsers />, {
       authContext: { apiGet, apiPost, apiDelete }
     });
@@ -111,34 +106,36 @@ describe('RegionUsers', () => {
       expect(apiGet).toHaveBeenCalledWith(`${getUsersURL}false`);
     });
 
-    const callsAfterMount = apiGet.mock.calls.length;
-    expect(callsAfterMount).toBe(2);
+    expect(apiGet.mock.calls.length).toBe(2);
+  });
 
-    await act(async () => {
-      vi.advanceTimersByTime(REGISTRATION_USERS_REFRESH_INTERVAL_MS);
+  it('does not automatically refetch while the page remains open', async () => {
+    render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
     });
 
     await waitFor(() => {
-      expect(apiGet.mock.calls.length).toBeGreaterThan(callsAfterMount);
+      expect(apiGet.mock.calls.length).toBe(2);
     });
 
-    const pollCalls = apiGet.mock.calls.slice(callsAfterMount);
-    expect(pollCalls).toContainEqual([`${getUsersURL}true`]);
-    expect(pollCalls).toContainEqual([`${getUsersURL}false`]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(apiGet.mock.calls.length).toBe(2);
   });
 
-  it('does not poll while the approve org dialog is open', async () => {
-    const pendingUser = {
-      id: 'user-1',
-      full_name: 'Pending User',
-      email: 'pending@example.com',
-      region_id: 'region-1',
-      roles: []
-    };
+  it('skips a refresh when one is already in flight', async () => {
+    let pendingResolve: (value: User[]) => void;
+    let callCount = 0;
 
     apiGet.mockImplementation((url: string) => {
       if (url === `${getUsersURL}true`) {
-        return Promise.resolve([pendingUser]);
+        callCount++;
+        if (callCount === 1) {
+          // First pending call: hang until we resolve manually
+          return new Promise<User[]>((resolve) => {
+            pendingResolve = resolve;
+          });
+        }
+        return Promise.resolve([]);
       }
       return Promise.resolve([]);
     });
@@ -147,31 +144,139 @@ describe('RegionUsers', () => {
       authContext: { apiGet, apiPost, apiDelete }
     });
 
+    // Initial load fires: pending call is hanging, current call resolved
+    await waitFor(() => {
+      expect(apiGet).toHaveBeenCalledWith(`${getUsersURL}true`);
+      expect(apiGet).toHaveBeenCalledWith(`${getUsersURL}false`);
+    });
+    expect(apiGet.mock.calls.length).toBe(2);
+
+    // Manual refresh is disabled while the initial request is in flight.
     await waitFor(() => {
       expect(
-        getByRole('button', { name: /Approve User: Pending User/i })
-      ).toBeInTheDocument();
+        getByRole('button', { name: /Refresh user lists/i })
+      ).toBeDisabled();
+    });
+    expect(apiGet.mock.calls.length).toBe(2);
+
+    // Resolve the hanging request so the guard clears
+    await act(async () => {
+      pendingResolve!([]);
+    });
+
+    // Once the initial refresh completes, manual refresh can start the next pair.
+    await act(async () => {
+      getByRole('button', { name: /Refresh user lists/i }).click();
+    });
+
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(4);
+    });
+  });
+
+  it('renders a Refresh button with an accessible label', async () => {
+    const { getByRole } = render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
     });
 
     await waitFor(() => {
       expect(apiGet.mock.calls.length).toBe(2);
     });
 
-    getByRole('button', { name: /Approve User: Pending User/i }).click();
+    const btn = getByRole('button', { name: /Refresh user lists/i });
+    expect(btn).toBeInTheDocument();
+    expect(btn).toBeEnabled();
+  });
+
+  it('disables the Refresh button while a refresh is in flight', async () => {
+    apiGet.mockImplementation(() => new Promise<User[]>(() => {}));
+
+    const { getByRole } = render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
 
     await waitFor(() => {
-      expect(
-        document.querySelector('[data-testid="organization-selector"]')
-      ).toBeInTheDocument();
+      expect(apiGet.mock.calls.length).toBe(2);
     });
 
-    const callsWithDialogOpen = apiGet.mock.calls.length;
+    const btn = getByRole('button', { name: /Refresh user lists/i });
+    expect(btn).toBeDisabled();
+  });
 
+  it('triggers a coordinated refresh on manual click', async () => {
+    render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
+
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(2);
+    });
+
+    const btn = document.querySelector(
+      'button[aria-label="Refresh user lists"]'
+    ) as HTMLButtonElement;
+
+    // Click Refresh — should trigger one new request per table.
     await act(async () => {
-      vi.advanceTimersByTime(REGISTRATION_USERS_REFRESH_INTERVAL_MS);
+      btn.click();
     });
 
-    expect(apiGet.mock.calls.length).toBe(callsWithDialogOpen);
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(4);
+    });
+
+    expect(apiGet.mock.calls.length).toBe(4);
+  });
+
+  it('unmounts cleanly while requests are in flight', async () => {
+    apiGet.mockImplementation(() => new Promise<User[]>(() => {}));
+
+    const { unmount } = render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
+
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(2);
+    });
+
+    // Unmount while requests are still pending — should not throw.
+    unmount();
+  });
+
+  it('shows a per-table error when one request fails and the other succeeds', async () => {
+    // fetchPendingUsers re-throws after setting state, producing an
+    // unhandled rejection from the initial-load effect.
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const suppress = (e: PromiseRejectionEvent) => e.preventDefault();
+    window.addEventListener('unhandledrejection', suppress);
+    const processSuppressor = () => {};
+    process.on('unhandledRejection', processSuppressor);
+
+    apiGet.mockImplementation((url: string) => {
+      if (url === `${getUsersURL}true`) {
+        return Promise.reject(new Error('Pending fetch failed'));
+      }
+      return Promise.resolve([]);
+    });
+
+    const { queryByText } = render(<RegionUsers />, {
+      authContext: { apiGet, apiPost, apiDelete }
+    });
+
+    await waitFor(() => {
+      expect(apiGet.mock.calls.length).toBe(2);
+    });
+
+    await waitFor(() => {
+      expect(queryByText(/Pending fetch failed/)).toBeInTheDocument();
+    });
+
+    // Current-users error should not be set
+    expect(queryByText(/Error retrieving current users/)).toBeNull();
+
+    window.removeEventListener('unhandledrejection', suppress);
+    process.removeListener('unhandledRejection', processSuppressor);
+    spy.mockRestore();
   });
 
   it('completes approval with one request containing state and organization', async () => {

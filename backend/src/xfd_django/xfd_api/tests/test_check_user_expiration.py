@@ -2,6 +2,7 @@
 # Standard Python Libraries
 from datetime import timedelta
 import json
+from unittest.mock import Mock
 
 # Third-Party Libraries
 from django.utils import timezone
@@ -27,6 +28,7 @@ def test_check_user_expiration_sends_30_once_and_deletes_at_45(monkeypatch):
 
     def fake_send_email(to_addr, subject, body):
         emails_sent.append({"to": to_addr, "subject": subject, "body": body})
+        return True
 
     monkeypatch.setattr(checkUserExpiration, "send_email", fake_send_email)
 
@@ -35,6 +37,7 @@ def test_check_user_expiration_sends_30_once_and_deletes_at_45(monkeypatch):
         first_name="Twenty",
         last_name="Days",
         email="20@example.com",
+        date_approved=frozen_now - timedelta(days=20),
         last_logged_in=frozen_now - timedelta(days=20),
     )
 
@@ -43,6 +46,7 @@ def test_check_user_expiration_sends_30_once_and_deletes_at_45(monkeypatch):
         first_name="ThirtyFive",
         last_name="Days",
         email="35@example.com",
+        date_approved=frozen_now - timedelta(days=35),
         last_logged_in=frozen_now - timedelta(days=35),
         last_notified_30=None,
     )
@@ -52,6 +56,7 @@ def test_check_user_expiration_sends_30_once_and_deletes_at_45(monkeypatch):
         first_name="Sixty",
         last_name="Days",
         email="60@example.com",
+        date_approved=frozen_now - timedelta(days=60),
         last_logged_in=frozen_now - timedelta(days=60),
     )
 
@@ -98,6 +103,7 @@ def test_check_user_expiration_does_not_repeat_30_day_email(monkeypatch):
     def fake_send_email(to_addr, subject, body):
         """Test fake send email."""
         emails_sent.append({"to": to_addr, "subject": subject, "body": body})
+        return True
 
     monkeypatch.setattr(checkUserExpiration, "send_email", fake_send_email)
 
@@ -106,8 +112,232 @@ def test_check_user_expiration_does_not_repeat_30_day_email(monkeypatch):
         first_name="Already",
         last_name="Notified",
         email="already@example.com",
+        date_approved=frozen_now - timedelta(days=35),
         last_logged_in=frozen_now - timedelta(days=35),
         last_notified_30=frozen_now - timedelta(days=1),
+    )
+
+    checkUserExpiration.check_user_expiration()
+
+    assert User.objects.filter(id=user.id).exists()
+    assert not emails_sent
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_check_user_expiration_retries_failed_30_day_email(monkeypatch):
+    """A failed 30-day email does not mark the user as notified."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    send_email = Mock(return_value=False)
+    monkeypatch.setattr(checkUserExpiration, "send_email", send_email)
+
+    user = User.objects.create(
+        first_name="Failed",
+        last_name="Notification",
+        email="failed-notification@example.com",
+        date_approved=frozen_now - timedelta(days=35),
+        last_logged_in=frozen_now - timedelta(days=35),
+    )
+
+    checkUserExpiration.check_user_expiration()
+
+    user.refresh_from_db()
+    assert user.last_notified_30 is None
+    send_email.assert_called_once()
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_inactivity_thresholds_are_strictly_greater_than_30_and_45_days(monkeypatch):
+    """Exactly 30 days does not notify and exactly 45 days does not remove."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    emails_sent = []
+    monkeypatch.setattr(
+        checkUserExpiration,
+        "send_email",
+        lambda *args, **kwargs: (emails_sent.append(args), True)[1],
+    )
+
+    user_at_warning_boundary = User.objects.create(
+        first_name="Warning",
+        last_name="Boundary",
+        email="warning-boundary@example.com",
+        date_approved=frozen_now - timedelta(days=30),
+        last_logged_in=frozen_now - timedelta(days=30),
+    )
+    user_at_removal_boundary = User.objects.create(
+        first_name="Removal",
+        last_name="Boundary",
+        email="removal-boundary@example.com",
+        date_approved=frozen_now - timedelta(days=45),
+        last_logged_in=frozen_now - timedelta(days=45),
+    )
+
+    checkUserExpiration.check_user_expiration()
+
+    assert User.objects.filter(id=user_at_warning_boundary.id).exists()
+    assert User.objects.filter(id=user_at_removal_boundary.id).exists()
+    assert len(emails_sent) == 1
+    assert emails_sent[0][0] == "removal-boundary@example.com"
+    assert emails_sent[0][1] == "Account Inactivity Notice"
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_pending_user_with_stale_login_is_not_notified(monkeypatch):
+    """Pending users must not receive inactivity warnings."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    emails_sent = []
+    monkeypatch.setattr(
+        checkUserExpiration,
+        "send_email",
+        lambda *args, **kwargs: (emails_sent.append(args), True)[1],
+    )
+
+    user = User.objects.create(
+        first_name="Pending",
+        last_name="User",
+        email="pending-warning@example.com",
+        invite_pending=True,
+        last_logged_in=frozen_now - timedelta(days=35),
+        date_approved=None,
+    )
+
+    checkUserExpiration.check_user_expiration()
+
+    assert User.objects.filter(id=user.id).exists()
+    assert not emails_sent
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_pending_user_with_no_login_is_not_removed(monkeypatch):
+    """Pending users with no login history must not be removed."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    emails_sent = []
+    monkeypatch.setattr(
+        checkUserExpiration,
+        "send_email",
+        lambda *args, **kwargs: (emails_sent.append(args), True)[1],
+    )
+
+    user = User.objects.create(
+        first_name="Pending",
+        last_name="Never Logged In",
+        email="pending-removal@example.com",
+        invite_pending=True,
+        created_at=frozen_now - timedelta(days=60),
+        last_logged_in=None,
+        date_approved=None,
+    )
+
+    checkUserExpiration.check_user_expiration()
+
+    assert User.objects.filter(id=user.id).exists()
+    assert not emails_sent
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_approved_user_with_stale_login_is_notified(monkeypatch):
+    """Approved users remain eligible for inactivity warnings."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    emails_sent = []
+    monkeypatch.setattr(
+        checkUserExpiration,
+        "send_email",
+        lambda *args, **kwargs: (emails_sent.append(args), True)[1],
+    )
+
+    user = User.objects.create(
+        first_name="Approved",
+        last_name="User",
+        email="approved-warning@example.com",
+        invite_pending=False,
+        date_approved=frozen_now - timedelta(days=40),
+        last_logged_in=frozen_now - timedelta(days=35),
+    )
+
+    checkUserExpiration.check_user_expiration()
+
+    assert User.objects.filter(id=user.id).exists()
+    assert len(emails_sent) == 1
+    assert emails_sent[0][0] == user.email
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_role_removal_does_not_reset_approved_user_inactivity(monkeypatch):
+    """Removing a role must not reset an already-started inactivity clock."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    emails_sent = []
+    monkeypatch.setattr(
+        checkUserExpiration,
+        "send_email",
+        lambda *args, **kwargs: (emails_sent.append(args), True)[1],
+    )
+
+    user = User.objects.create(
+        first_name="Unassigned",
+        last_name="User",
+        email="unassigned@example.com",
+        invite_pending=False,
+        date_approved=frozen_now - timedelta(days=60),
+        last_logged_in=frozen_now - timedelta(days=60),
+    )
+
+    checkUserExpiration.check_user_expiration()
+
+    assert not User.objects.filter(id=user.id).exists()
+    assert len(emails_sent) == 1
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_login_before_approval_does_not_start_inactivity_clock(monkeypatch):
+    """A pre-approval login must not make a pending user inactive."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    emails_sent = []
+    monkeypatch.setattr(
+        checkUserExpiration,
+        "send_email",
+        lambda *args, **kwargs: (emails_sent.append(args), True)[1],
+    )
+
+    user = User.objects.create(
+        first_name="Pending",
+        last_name="SAML User",
+        email="pending-saml@example.com",
+        invite_pending=True,
+        date_approved=None,
+        last_logged_in=frozen_now - timedelta(days=35),
+    )
+
+    checkUserExpiration.check_user_expiration()
+
+    assert User.objects.filter(id=user.id).exists()
+    assert not emails_sent
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_approval_date_takes_precedence_over_older_login(monkeypatch):
+    """Approval date prevents an older pre-approval login from starting the clock."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    emails_sent = []
+    monkeypatch.setattr(
+        checkUserExpiration,
+        "send_email",
+        lambda *args, **kwargs: (emails_sent.append(args), True)[1],
+    )
+
+    user = User.objects.create(
+        first_name="Recently",
+        last_name="Approved",
+        email="recently-approved@example.com",
+        invite_pending=False,
+        date_approved=frozen_now - timedelta(days=5),
+        last_logged_in=frozen_now - timedelta(days=60),
     )
 
     checkUserExpiration.check_user_expiration()
@@ -158,6 +388,7 @@ def test_handler_test_mode_staging_creates_and_deletes_user(monkeypatch):
 
     def fake_send_email(to_addr, subject, body):
         emails.append({"to": to_addr, "subject": subject, "body": body})
+        return True
 
     monkeypatch.setattr(checkUserExpiration, "send_email", fake_send_email)
 
@@ -189,6 +420,7 @@ def test_handler_test_mode_existing_email_raises(monkeypatch):
         first_name="Existing",
         last_name="User",
         email="uat@example.com",
+        date_approved=timezone.now(),
         last_logged_in=timezone.now(),
     )
 
@@ -196,6 +428,7 @@ def test_handler_test_mode_existing_email_raises(monkeypatch):
 
     def fake_send_email(to_addr, subject, body):
         emails.append({"to": to_addr, "subject": subject, "body": body})
+        return True
 
     monkeypatch.setattr(checkUserExpiration, "send_email", fake_send_email)
 
@@ -222,6 +455,7 @@ def test_handler_test_mode_forbidden_when_not_staging(monkeypatch):
 
     def fake_send_email(to_addr, subject, body):
         emails.append({"to": to_addr, "subject": subject, "body": body})
+        return True
 
     monkeypatch.setattr(checkUserExpiration, "send_email", fake_send_email)
 
@@ -248,6 +482,7 @@ def test_check_user_expiration_creates_audit_log_on_success(monkeypatch):
         first_name="Audit",
         last_name="Success",
         email="audit_success@example.com",
+        date_approved=frozen_now - timedelta(days=50),
         last_logged_in=frozen_now - timedelta(days=50),
     )
 
@@ -297,6 +532,7 @@ def test_check_user_expiration_audit_log_includes_organization(monkeypatch):
         last_name="Member",
         email="audit_org@example.com",
         user_type=UserType.STANDARD,
+        date_approved=frozen_now - timedelta(days=50),
         last_logged_in=frozen_now - timedelta(days=50),
     )
     Role.objects.create(user=expired_user, organization=organization, role="user")
@@ -325,6 +561,7 @@ def test_check_user_expiration_creates_audit_log_on_deletion_failure(monkeypatch
         first_name="Audit",
         last_name="Failure",
         email="audit_fail@example.com",
+        date_approved=frozen_now - timedelta(days=50),
         last_logged_in=frozen_now - timedelta(days=50),
     )
 
@@ -351,6 +588,67 @@ def test_check_user_expiration_creates_audit_log_on_deletion_failure(monkeypatch
     payload = json.loads(failure_log.payload)
     assert payload["user"]["email"] == "audit_fail@example.com"
     assert "Database connection timed out during deletion." in payload["error"]
+
+
+@pytest.mark.django_db(transaction=False, databases=["default", "mini_data_lake"])
+def test_check_user_expiration_does_not_email_when_deletion_fails(monkeypatch):
+    """Do not send a removal email when the account cannot be deleted."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    send_email = Mock()
+    monkeypatch.setattr(checkUserExpiration, "send_email", send_email)
+
+    expired_user = User.objects.create(
+        first_name="Audit",
+        last_name="No Email",
+        email="audit_no_email@example.com",
+        date_approved=frozen_now - timedelta(days=50),
+        last_logged_in=frozen_now - timedelta(days=50),
+    )
+
+    def mock_delete_fail(*args, **kwargs):
+        raise RuntimeError("Database connection timed out during deletion.")
+
+    monkeypatch.setattr(User, "delete", mock_delete_fail)
+
+    checkUserExpiration.check_user_expiration()
+
+    assert User.objects.filter(id=expired_user.id).exists()
+    send_email.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=False, databases=["default", "mini_data_lake"])
+def test_check_user_expiration_deletes_before_sending_removal_email(monkeypatch):
+    """Send the removal email only after the account is deleted."""
+    frozen_now = timezone.now()
+    monkeypatch.setattr(checkUserExpiration, "now", lambda: frozen_now)
+    events = []
+
+    def fake_send_email(*args, **kwargs):
+        events.append("email")
+        return True
+
+    monkeypatch.setattr(checkUserExpiration, "send_email", fake_send_email)
+    original_delete = User.delete
+
+    def tracking_delete(user, *args, **kwargs):
+        events.append("delete")
+        return original_delete(user, *args, **kwargs)
+
+    monkeypatch.setattr(User, "delete", tracking_delete)
+
+    expired_user = User.objects.create(
+        first_name="Audit",
+        last_name="Order",
+        email="audit_order@example.com",
+        date_approved=frozen_now - timedelta(days=50),
+        last_logged_in=frozen_now - timedelta(days=50),
+    )
+
+    checkUserExpiration.check_user_expiration()
+
+    assert not User.objects.filter(id=expired_user.id).exists()
+    assert events == ["delete", "email"]
 
 
 @pytest.mark.django_db(transaction=False, databases=["default", "mini_data_lake"])

@@ -87,8 +87,8 @@ def list_replay_candidates(
                     ((%s OR tracker.id = ANY(%s)) AND tracker.report_sent_date IS NULL
                      AND (runs.id IS NULL OR (runs.status = 'failed'
                           AND runs.email_status NOT IN ('held', 'sending', 'sent')
-                          AND COALESCE(runs.qualys_detail_report_status, '') <> 'CREATE_REQUESTED'
-                          AND COALESCE(runs.qualys_xml_report_status, '') <> 'CREATE_REQUESTED'
+                          AND COALESCE(runs.qualys_detail_report_status, '') NOT IN ('CREATE_REQUESTED', 'REPLACEMENT_REQUESTED')
+                          AND COALESCE(runs.qualys_xml_report_status, '') NOT IN ('CREATE_REQUESTED', 'REPLACEMENT_REQUESTED')
                           AND COALESCE(runs.error_message, '')
                               NOT LIKE '%%QualysReportCreationUncertainError%%'))
                      AND COALESCE(tracker.report_scan_notes, '') ILIKE 'MANUAL:%%')
@@ -112,9 +112,9 @@ def list_replay_candidates(
                      AND (runs.id IS NULL OR (runs.status = 'failed'
                           AND runs.email_status NOT IN ('held', 'sending', 'sent')
                           AND COALESCE(runs.qualys_detail_report_status, '')
-                              <> 'CREATE_REQUESTED'
+                              NOT IN ('CREATE_REQUESTED', 'REPLACEMENT_REQUESTED')
                           AND COALESCE(runs.qualys_xml_report_status, '')
-                              <> 'CREATE_REQUESTED'
+                              NOT IN ('CREATE_REQUESTED', 'REPLACEMENT_REQUESTED')
                           AND COALESCE(runs.error_message, '')
                               NOT LIKE '%%QualysReportCreationUncertainError%%')))
                   )
@@ -253,8 +253,8 @@ def reserve_replay_run(
                               AND (original.delivery_purpose <> 'customer'
                                    OR original.status <> 'failed'
                                    OR original.email_status IN ('held', 'sending', 'sent')
-                                   OR original.qualys_detail_report_status = 'CREATE_REQUESTED'
-                                   OR original.qualys_xml_report_status = 'CREATE_REQUESTED'
+                                   OR original.qualys_detail_report_status IN ('CREATE_REQUESTED', 'REPLACEMENT_REQUESTED')
+                                   OR original.qualys_xml_report_status IN ('CREATE_REQUESTED', 'REPLACEMENT_REQUESTED')
                                    OR original.error_message
                                        LIKE '%%QualysReportCreationUncertainError%%')
                         )

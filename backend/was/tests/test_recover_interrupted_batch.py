@@ -166,6 +166,23 @@ class InterruptedBatchRecoveryTests(unittest.TestCase):
         self.assertFalse(recovery._missing_report(HTTPError(response=server_response)))
         self.assertFalse(recovery._missing_report(TimeoutError("timeout")))
 
+    @patch.object(recovery, "load_qualys_credentials_from_environment")
+    @patch.object(recovery, "create_qualys_client")
+    def test_replacement_intent_requires_targeted_reconciliation(
+        self, create_client, load_credentials
+    ) -> None:
+        """Keep interrupted recovery from replacing an uncertain replacement."""
+        interrupted = replace(
+            interrupted_report_run(),
+            detail_report_id=None,
+            detail_report_status="REPLACEMENT_REQUESTED",
+        )
+
+        with self.assertRaisesRegex(ValueError, "uncertain detail creation"):
+            recovery.inspect_qualys_reports([interrupted])
+
+        create_client.return_value.request.assert_not_called()
+
     def test_apply_requires_per_run_missing_report_approval(self) -> None:
         """Do not replace a missing external report under batch-wide approval."""
         inspection = recovery.QualysInspection(

@@ -307,7 +307,9 @@ Stop sends `Ctrl-c` to the foreground coordinator so its cleanup can run. It
 does not kill the session or declare cleanup complete. Check status and console
 output afterward. Production does not provide a continuation command. Reconcile
 held customer delivery only through the guarded command after external
-verification. Preserve and escalate other uncertain Qualys, S3, analyst,
+verification. For a failed run with a missing Qualys ID, see the
+[Qualys reconciliation procedure](manual-report-recovery.md#reconcile-an-uncertain-qualys-report-creation).
+Preserve and escalate other uncertain Qualys, S3, analyst,
 standalone, or active database state before any replacement work.
 
 ### Recover a reboot-interrupted production batch
@@ -595,6 +597,7 @@ The following table is an index, not authorization to run a mutating command.
 | One manual tracker report | `make manual-report TAG="CUSTOMER_TAG"` | Qualys, database, S3, and SES writes |
 | New on-demand report | `make on-demand-report TAG="CUSTOMER_TAG"` | Qualys, database, and S3 writes |
 | Guarded manual recovery preview | `make recover-manual-reports MANUAL_TRACKER_IDS="123" RECOVERY_CAUSE="password-validation"` | Read-only preview |
+| Preview uncertain Qualys creation | `make reconcile-qualys-report REPORT_RUN_ID=123 ARTIFACT=detail` | Reads the failed run and searches Qualys for the detail PDF. Use `ARTIFACT=xml` for the XML report. |
 | Test replay preview | `make test-report-replay DAYS_BACK=7 TEST_RECIPIENTS="..."` | Read-only preview |
 | Targets Removed test preview | `make test-targets-removed TARGETS_REMOVED_TRACKER_IDS="123" TEST_RECIPIENTS="..."` | Read-only preview |
 | Capacity isolation checks | `make capacity-start TEST_RECIPIENTS="..."` | Read-only checks |
@@ -744,6 +747,40 @@ controlled functional test. Record the commit SHA, image identity, batch or run
 ID, destination, S3 reference, SES message ID, and result without recording
 credentials or report passwords.
 
+## Pre-deployment branch testing
+
+The Makefile default `IMAGE ?= was-reporting` applies to every make target,
+including `was-menu`. Running any make target without an explicit `IMAGE`
+override launches the production `was-reporting` image regardless of which
+branch is checked out. Checking out a feature branch does not change which
+Docker image executes the report.
+
+Build a branch-specific image under a distinct name before testing. This
+preserves the production image:
+
+```bash
+cd "$HOME/code/was_report/backend/was"
+make build IMAGE=was-reporting-<branch-name>
+```
+
+Run on-demand reports against the branch image using an explicit `IMAGE`
+override on the command line:
+
+```bash
+make on-demand-report TAG="CUSTOMER_TAG" SEND_EMAIL=1 \
+  TEST_RECIPIENTS="analyst@example.gov" \
+  IMAGE=was-reporting-<branch-name>
+```
+
+The interactive menu (`make was-menu`) uses the default `was-reporting` image
+and cannot accept an image override at runtime. Use `make on-demand-report`
+with an explicit `IMAGE` override, not `was-menu`, when testing a pre-deployment
+branch image.
+
+Record the branch image name, run ID, S3 path, and SES message ID as evidence
+before opening the pull request. Remove the branch image after the PR is merged
+and the production image is rebuilt from the updated `develop` branch.
+
 ## Recovery and rollback
 
 - Stop starting new work when a coordinator, database, Qualys, S3, or SES state
@@ -751,10 +788,10 @@ credentials or report passwords.
 - Preserve batch IDs, run IDs, logs, workload manifests, and database evidence.
 - Do not delete report runs or reset tracker state to force a retry.
 - Held email means SES acceptance may have occurred. Verify before delivery.
-- An uncertain Qualys create may have created a remote report. Reconcile by the
-  stored stable report name and ID before generation. No general operator command
-  resolves an uncertain creation outcome; preserve the run and Qualys evidence
-  and escalate rather than starting replacement generation.
+- For an uncertain Qualys create on a failed tracker-backed customer run,
+  preview the affected artifact with `make reconcile-qualys-report`. Follow
+  the [Qualys reconciliation procedure](manual-report-recovery.md#reconcile-an-uncertain-qualys-report-creation)
+  to attach a unique match or authorize a replacement after the waiting period.
 - There is no production continuation command. If interruption leaves `running`
   generation or `sending` delivery state, preserve the session and database
   evidence and stop new production starts. The coordinator rejects active or

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from itertools import zip_longest
 import logging
 from pathlib import Path
-from typing import Any, List, Sequence, Tuple, Union
+from typing import Any, Iterable, List, Sequence, Tuple, Union
 
 # Third-Party Libraries
 from defusedxml import ElementTree as DefusedElementTree
@@ -22,6 +22,10 @@ from requests.exceptions import HTTPError
 
 # First-Party Libraries
 from was_reports.qualys.qualys_client import QualysClient, QualysRequest
+from was_reports.reporting.report_metrics import (
+    grouped_severity_rows,
+    missing_application_names,
+)
 from was_reports.reporting.report_transformer import (
     csv_row,
     parse_report,
@@ -78,26 +82,21 @@ def write_vulnerabilities_by_webapp(
     asset_directory: Path,
 ) -> str:
     """Write vulnerability severity totals for every web application."""
-    report = parse_report(report_xml)
+    return write_severity_rows(
+        grouped_severity_rows(report_xml), stakeholder_tag, asset_directory
+    )
+
+
+def write_severity_rows(
+    rows: Iterable[tuple[str, list[int]]],
+    stakeholder_tag: str,
+    asset_directory: Path,
+) -> str:
+    """Write the per-application open counts and their row totals to Attachment 2."""
     filename = "vulns-by-webapp-{}.csv".format(stakeholder_tag)
     lines = ["WEBAPP,LEVEL 1,LEVEL 2,LEVEL 3,LEVEL 4,LEVEL 5,TOTAL"]
-    for summary in report.xpath("./SUMMARY/SUMMARY_STATS/SUMMARY_STAT"):
-        severity_counts = [
-            int(str(summary["LEVEL{}".format(level)])) for level in range(1, 6)
-        ]
-        lines.append(
-            csv_row(
-                [
-                    str(summary.WEB_APPLICATION),
-                    severity_counts[0],
-                    severity_counts[1],
-                    severity_counts[2],
-                    severity_counts[3],
-                    severity_counts[4],
-                    sum(severity_counts),
-                ]
-            )
-        )
+    for name, counts in rows:
+        lines.append(csv_row([name, *counts, sum(counts)]))
     _write_lines(asset_directory / filename, lines)
     return filename
 
@@ -156,7 +155,8 @@ def write_information_attachment(
     report = parse_report(report_xml)
     filename = "{}-{}.csv".format(filename_prefix, stakeholder_tag)
     lines: List[str] = []
-    for web_application in report.xpath("./RESULTS/WEB_APPLICATION"):
+    applications = report.xpath("./RESULTS/WEB_APPLICATION")
+    for web_application in applications:
         lines.extend(
             [
                 "",
@@ -167,6 +167,12 @@ def write_information_attachment(
             csv_row([value])
             for value in _decoded_information_values(web_application, qid)
         )
+    if qid in (EMAILS_FOUND_QID, REJECTED_LINKS_QID):
+        for name in missing_application_names(
+            (str(application.NAME) for application in applications),
+            (str(name) for name in report.xpath("./APPENDIX/WEB_APPLICATION/NAME")),
+        ):
+            lines.extend(["", csv_row(["{} {}:".format(heading, name)])])
     _write_lines(asset_directory / filename, lines)
     return filename
 
@@ -375,11 +381,16 @@ def generate_report_artifacts(
     stakeholder_tag: str,
     asset_directory: Path,
     client: QualysClient,
+    severity_rows: list[tuple[str, list[int]]] | None = None,
 ) -> ReportArtifactResult:
     """Create the active report attachment artifacts used by the template."""
     return ReportArtifactResult(
-        vulnerabilities_by_webapp=write_vulnerabilities_by_webapp(
-            report_xml, stakeholder_tag, asset_directory
+        vulnerabilities_by_webapp=write_severity_rows(
+            grouped_severity_rows(report_xml)
+            if severity_rows is None
+            else severity_rows,
+            stakeholder_tag,
+            asset_directory,
         ),
         application_overview=write_application_overview(
             report_xml, stakeholder_tag, asset_directory

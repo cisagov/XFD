@@ -6,6 +6,7 @@ import { toZonedTime } from 'date-fns-tz';
 import { format, parseISO } from 'date-fns';
 
 // MUI
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Dialog from '@mui/material/Dialog';
 import DialogContent from '@mui/material/DialogContent';
@@ -66,6 +67,42 @@ export const formatTimestamp = (timestamp: string): string | null => {
     return null;
   }
 };
+export const fieldMap: Record<string, string> = {
+  event_type: 'event_type',
+  acting_user_name: 'payload.user_performed_assignment.full_name',
+  acting_user_email: 'payload.user_performed_assignment.email',
+  acted_on_user_name: 'payload.user.full_name',
+  acted_on_user_email: 'payload.user.email',
+  organization: 'payload.organization.name',
+  region: 'payload.user_performed_assignment.region_id',
+  role: 'payload.role',
+  state: 'payload.state',
+  user_type: 'payload.user.user_type',
+  created_at: 'timestamp',
+  result: 'result'
+};
+
+export const buildTableFilters = (
+  filters: GridFilterItem[],
+  fieldMap: Record<string, string>
+) => {
+  return filters.reduce(
+    (acc, cur) => {
+      const field = fieldMap[cur.field] || cur.field;
+      let value = cur.value;
+
+      // Convert local time to UTC ISO string for timestamp filter
+      if (field === 'timestamp' && typeof value === 'string' && value) {
+        const localDate = new Date(value);
+        value = localDate.toISOString().slice(0, 16);
+      }
+
+      acc[field] = { value: value ?? '', operator: cur.operator };
+      return acc;
+    },
+    {} as { [key: string]: { value: any; operator: any } }
+  );
+};
 
 export const Logs: FC<LogsProps> = () => {
   const { apiPost } = useAuthContext();
@@ -92,37 +129,7 @@ export const Logs: FC<LogsProps> = () => {
   });
 
   const fetchLogs = useCallback(async () => {
-    const fieldMap: Record<string, string> = {
-      event_type: 'event_type',
-      acting_user_name: 'payload.user_performed_assignment.full_name',
-      acting_user_email: 'payload.user_performed_assignment.email',
-      acted_on_user_name: 'payload.user.full_name',
-      acted_on_user_email: 'payload.user.email',
-      organization: 'payload.organization.name',
-      region: 'payload.user_performed_assignment.region_id',
-      role: 'payload.role',
-      state: 'payload.state',
-      user_type: 'payload.user.user_type',
-      created_at: 'timestamp',
-      result: 'result'
-    };
-
-    const tableFilters = filters.reduce(
-      (acc, cur) => {
-        const field = fieldMap[cur.field] || cur.field;
-        let value = cur.value;
-
-        // Convert local time to UTC ISO string for timestamp filter
-        if (field === 'timestamp' && typeof value === 'string' && value) {
-          const localDate = new Date(value);
-          value = localDate.toISOString().slice(0, 16);
-        }
-
-        acc[field] = { value, operator: cur.operator };
-        return acc;
-      },
-      {} as { [key: string]: { value: any; operator: any } }
-    );
+    const tableFilters = buildTableFilters(filters, fieldMap);
 
     setIsLoading(true);
     setLoadingError(false);
@@ -453,6 +460,7 @@ export const Logs: FC<LogsProps> = () => {
             component={'span'}
             aria-label={`Result for Log ${cellValues.row.id}: ${cellValues.row.result}`}
             sx={{ display: 'flex', alignItems: 'center', gap: '4px' }}
+            data-testid={`result-${cellValues.row.id}`}
           >
             {isSuccess ? (
               <CheckCircleIcon sx={{ color: '#6c757d' }} />
@@ -480,6 +488,7 @@ export const Logs: FC<LogsProps> = () => {
             setOpenDialog(true);
             setDialogDetails(cellValues.row);
           }}
+          data-testid={`payload-button-${cellValues.row.id}`}
         >
           <OpenInNewIcon />
         </IconButton>

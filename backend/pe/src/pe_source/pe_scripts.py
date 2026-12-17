@@ -4,7 +4,7 @@ Usage:
     pe-source DATA_SOURCE [--log-level=LEVEL] [--orgs=ORG_LIST]
 
 Arguments:
-    DATA_SOURCE  Source to collect data from. Valid values: "dnsmonitor", "dnstwist", "shodan", "flare_events", "flare_ident_prune", "flare_ident_refresh", "flare_creds.
+    DATA_SOURCE  Source to collect data from. Valid values: "db_backup", "dnsmonitor", "dnstwist", "flare_creds", "flare_events", "flare_ident_prune", "flare_ident_refresh", "ip_status_refresh", "shodan", "shodan_top_cves".
 
 Options:
     -h --help                       Show this message.
@@ -25,12 +25,14 @@ from typing import Any, Dict
 import docopt
 import pe_reports
 from pe_source._version import __version__
+from pe_source.db_backup.db_backup import run_db_backup
 from pe_source.dnsmonitor.dnsmonitor_script import run_dnsmonitor
 from pe_source.dnstwist import run_dnstwist
 from pe_source.flare_creds.flare_creds_script import run_flare_creds
 from pe_source.flare_events import run_flare_events
 from pe_source.flare_ident_prune.flare_ident_prune import run_flare_ident_prune
 from pe_source.flare_ident_refresh.flare_ident_refresh import run_flare_ident_refresh
+from pe_source.ip_status_refresh.ip_status_refresh import run_ip_status_refresh
 from pe_source.shodan.shodan_script import Get_shodan
 from pe_source.shodan.shodan_top_cves import run_top_cves_shodan
 from schema import And, Schema, SchemaError, Use
@@ -41,18 +43,12 @@ LOGGER = logging.getLogger(__name__)
 def run_pe_script(source, orgs_list):
     """Collect data from the source specified."""
     # Run the specified script
-    if source == "dnsmonitor":
+    if source == "db_backup":
+        run_db_backup()
+    elif source == "dnsmonitor":
         run_dnsmonitor(orgs_list)
     elif source == "dnstwist":
         run_dnstwist(orgs_list)
-    elif source == "flare_events":
-        if not os.environ.get("FLARE_API_KEY", "").strip():
-            LOGGER.error(
-                "FLARE_API_KEY is not set. peScanController assigns one validated "
-                "key per flare_events worker container."
-            )
-            sys.exit(1)
-        run_flare_events(orgs_list)
     elif source == "flare_creds":
         if not os.environ.get("FLARE_API_KEY", "").strip():
             LOGGER.error(
@@ -61,6 +57,14 @@ def run_pe_script(source, orgs_list):
             )
             sys.exit(1)
         run_flare_creds(orgs_list)
+    elif source == "flare_events":
+        if not os.environ.get("FLARE_API_KEY", "").strip():
+            LOGGER.error(
+                "FLARE_API_KEY is not set. peScanController assigns one validated "
+                "key per flare_events worker container."
+            )
+            sys.exit(1)
+        run_flare_events(orgs_list)
     elif source == "flare_ident_prune":
         if not os.environ.get("FLARE_API_KEY", "").strip():
             LOGGER.error(
@@ -88,6 +92,8 @@ def run_pe_script(source, orgs_list):
         shodan.run_shodan()
     elif source == "shodan_top_cves":
         run_top_cves_shodan()
+    elif source == "ip_status_refresh":
+        run_ip_status_refresh(orgs_list)
     else:
         LOGGER.error("Unsupported scan type: %s", source)
         sys.exit(1)

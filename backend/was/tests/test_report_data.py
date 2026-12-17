@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 # Third-Party Libraries
+from defusedxml.common import DTDForbidden
 from lxml import etree
 import requests
 
@@ -111,8 +112,141 @@ def write_detail_template(directory: str, filename: str) -> Path:
     return template_path
 
 
+def finding_record(
+    finding_id="7",
+    finding_type="VULNERABILITY",
+    qid="150001",
+    name="First",
+    url="https://first.example",
+):
+    """Build a Qualys finding with explicit identity and application ownership."""
+    record = etree.Element("Finding")
+    etree.SubElement(record, "id").text = finding_id
+    etree.SubElement(record, "type").text = finding_type
+    etree.SubElement(record, "qid").text = qid
+    application = etree.SubElement(record, "webApp")
+    etree.SubElement(application, "name").text = name
+    etree.SubElement(application, "url").text = url
+    return record
+
+
+def finding_response(*records, response_code="SUCCESS", has_more="false", count=None):
+    """Serialize the supplied search records and completion metadata."""
+    response = etree.Element("ServiceResponse")
+    etree.SubElement(response, "responseCode").text = response_code
+    if has_more is not None:
+        etree.SubElement(response, "hasMoreRecords").text = has_more
+    if count is not None:
+        etree.SubElement(response, "count").text = str(count)
+    etree.SubElement(response, "data").extend(records)
+    return etree.tostring(response, encoding="unicode")
+
+
 class ReportDataTests(unittest.TestCase):
     """Validate report data service behavior."""
+
+    def test_finding_search_batches_exact_ids_by_type(self) -> None:
+        """Query each typed ID once, including one ID owned by two different apps."""
+        findings = {
+            ("INFORMATION_GATHERED", str(number)): "150009" for number in range(1, 516)
+        }
+        findings[("VULNERABILITY", "7")] = "150001"
+        owners = {
+            "VULNERABILITY": ("First", "https://first.example"),
+            "INFORMATION_GATHERED": ("Second", "https://second.example"),
+        }
+        requested = []
+
+        def respond(operation):
+            """Check the submitted filters and return matching records in reverse order."""
+            self.assertEqual(operation.endpoint, "/search/was/finding")
+            self.assertEqual(operation.http_method.upper(), "POST")
+            payload = etree.fromstring(operation.payload.encode())
+            criteria = payload.findall("./filters/Criteria")
+            self.assertCountEqual(
+                [(item.get("field"), item.get("operator")) for item in criteria],
+                [("id", "IN"), ("type", "EQUALS")],
+            )
+            filters = {item.get("field"): item.text for item in criteria}
+            finding_type = filters["type"]
+            finding_ids = [value.strip() for value in filters["id"].split(",")]
+            self.assertLessEqual(len(finding_ids), 500)
+            self.assertEqual(payload.findtext("./preferences/verbose"), "false")
+            self.assertEqual(
+                payload.findtext("./preferences/limitResults"),
+                str(len(finding_ids) + 1),
+            )
+            name, url = owners[finding_type]
+            records = []
+            for finding_id in reversed(finding_ids):
+                identity = (finding_type, finding_id)
+                requested.append(identity)
+                records.append(
+                    finding_record(
+                        finding_id, finding_type, findings[identity], name, url
+                    )
+                )
+            return finding_response(*records, count=len(records))
+
+        client = Mock()
+        client.request.side_effect = respond
+        resolved = report_data.resolve_finding_applications(client, findings)
+        self.assertEqual(client.request.call_count, 3)
+        self.assertCountEqual(requested, list(findings))
+        self.assertEqual(resolved, {key: owners[key[0]] for key in findings})
+
+    def test_finding_search_rejects_unverified_records(self) -> None:
+        """Reject incomplete, duplicate, unexpected, mismatched, or ambiguous results."""
+        ambiguous_owner = finding_record()
+        etree.SubElement(ambiguous_owner.find("webApp"), "name").text = "Another"
+        cases = {
+            "missing record": finding_response(),
+            "unexpected extra": finding_response(finding_record(), finding_record("8")),
+            "duplicate": finding_response(finding_record(), finding_record()),
+            "conflicting owners": finding_response(
+                finding_record(), finding_record(name="Different")
+            ),
+            "wrong QID": finding_response(finding_record(qid="999999")),
+            "wrong type": finding_response(
+                finding_record(finding_type="INFORMATION_GATHERED")
+            ),
+            "empty app name": finding_response(finding_record(name=" ")),
+            "empty app URL": finding_response(finding_record(url="")),
+            "ambiguous owner": finding_response(ambiguous_owner),
+            "truncated": finding_response(finding_record(), has_more="true"),
+            "unknown completion": finding_response(finding_record(), has_more=None),
+            "inconsistent count": finding_response(finding_record(), count=2),
+            "failed lookup": finding_response(
+                finding_record(), response_code="OTHER_ERROR"
+            ),
+        }
+        for label, response in cases.items():
+            client = Mock()
+            client.request.return_value = response
+            with self.subTest(case=label), self.assertRaises(LookupError):
+                report_data.resolve_finding_applications(
+                    client, {("VULNERABILITY", "7"): "150001"}
+                )
+
+    def test_finding_search_rejects_id_list_in_one_report_id(self) -> None:
+        """An individual report ID cannot introduce extra IDs into a lookup."""
+        client = Mock()
+        with self.assertRaises(LookupError):
+            report_data.resolve_finding_applications(
+                client, {("VULNERABILITY", "7,8"): "150001"}
+            )
+        client.request.assert_not_called()
+
+    def test_finding_search_rejects_dtd_before_reading_owner(self) -> None:
+        """Apply the XML trust boundary to an otherwise valid ownership response."""
+        client = Mock()
+        client.request.return_value = "<!DOCTYPE ServiceResponse>" + finding_response(
+            finding_record()
+        )
+        with self.assertRaises(DTDForbidden):
+            report_data.resolve_finding_applications(
+                client, {("VULNERABILITY", "7"): "150001"}
+            )
 
     def test_response_parsers_do_not_expand_entities(self) -> None:
         """Reject or preserve unresolved entities without reading their content."""
