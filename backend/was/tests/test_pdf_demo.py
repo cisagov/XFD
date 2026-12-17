@@ -117,7 +117,3 @@ def test_generate_sample_pdf():
 
     assert result_path.exists(), f"PDF was not created at {output_path}"
     assert result_path.stat().st_size > 0, "PDF file is empty"
-
-    print(f"\n✅ Sample PDF generated: {output_path}")
-    print(f"   File size: {result_path.stat().st_size} bytes")
-    print(f"   Open with: open {output_path}")

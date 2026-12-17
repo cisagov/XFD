@@ -1,8 +1,5 @@
 """Tests for table of contents rendering."""
 
-# Standard Python Libraries
-from pathlib import Path
-
 # Third-Party Libraries
 import pytest
 from was_reports.reporting import reportlab_generator as gen

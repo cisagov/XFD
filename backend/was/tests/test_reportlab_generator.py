@@ -187,7 +187,7 @@ class TestWasDocTemplate:
             Path(tmp_path).unlink(missing_ok=True)
 
     def test_pagesize_is_letter(self):
-        """WasDocTemplate pagesize should be letter."""
+        """Check WasDocTemplate pagesize is letter."""
         # Third-Party Libraries
         from reportlab.lib.pagesizes import letter
 
@@ -205,7 +205,7 @@ class TestWasDocTemplate:
             Path(tmp_path).unlink(missing_ok=True)
 
     def test_asset_directory_stored(self):
-        """WasDocTemplate should store the asset_directory."""
+        """Check WasDocTemplate stores the asset_directory."""
         asset_dir = report_resource_root()
 
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
