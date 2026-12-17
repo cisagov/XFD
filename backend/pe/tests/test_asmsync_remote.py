@@ -1434,18 +1434,21 @@ class ShodanDedupeTests(unittest.TestCase):
 
 
 class UpsertCyhyCidrsTests(unittest.TestCase):
-    """Verify CyHy CIDRs are passed to the insert procedure."""
+    """Verify CyHy CIDRs are batch-upserted directly without the stored procedure."""
 
+    @patch.object(upsert_cyhy_cidrs.extras, "execute_values")
     @patch.object(upsert_cyhy_cidrs, "query_cyhy_assets")
     @patch.object(upsert_cyhy_cidrs, "connect")
-    def test_upserts_each_network_and_closes_connection(
+    def test_batch_upserts_all_networks_and_closes_connection(
         self,
         connect_mock,
         query_mock,
+        execute_mock,
     ):
-        """Commit each successful network upsert and close all resources."""
+        """Collect all networks into one batch call, commit once, and close the connection."""
         connection = connect_mock.return_value
-        cursor = connection.cursor.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("data-source-uid",)
         query_mock.return_value = pd.DataFrame(
             [{"network": "192.0.2.0/24"}, {"network": "198.51.100.0/24"}]
         )
@@ -1456,40 +1459,63 @@ class UpsertCyhyCidrsTests(unittest.TestCase):
         upsert_cyhy_cidrs.upsert_cyhy_cidrs(organizations)
 
         query_mock.assert_called_once_with("ORG")
-        self.assertEqual(cursor.callproc.call_count, 2)
-        self.assertEqual(
-            [invocation.args[0] for invocation in cursor.callproc.call_args_list],
-            ["insert_cidr", "insert_cidr"],
-        )
-        self.assertEqual(connection.commit.call_count, 2)
-        self.assertEqual(cursor.close.call_count, 2)
+        execute_mock.assert_called_once()
+        records = execute_mock.call_args.args[2]
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0][0], "192.0.2.0/24")
+        self.assertEqual(records[1][0], "198.51.100.0/24")
+        connection.commit.assert_called_once_with()
+        connection.rollback.assert_not_called()
         connection.close.assert_called_once_with()
 
+    @patch.object(upsert_cyhy_cidrs.extras, "execute_values")
     @patch.object(upsert_cyhy_cidrs, "query_cyhy_assets")
     @patch.object(upsert_cyhy_cidrs, "connect")
-    def test_database_error_skips_commit_and_continues(
+    def test_batch_error_rolls_back_and_continues_to_next_org(
         self,
         connect_mock,
         query_mock,
+        execute_mock,
     ):
-        """Continue to later networks when a stored procedure call fails."""
+        """Roll back on batch insert failure and continue processing the next org."""
         connection = connect_mock.return_value
-        first_cursor = MagicMock()
-        second_cursor = MagicMock()
-        first_cursor.callproc.side_effect = RuntimeError("insert failed")
-        connection.cursor.side_effect = [first_cursor, second_cursor]
-        query_mock.return_value = pd.DataFrame(
-            [{"network": "192.0.2.0/24"}, {"network": "198.51.100.0/24"}]
-        )
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("data-source-uid",)
+        execute_mock.side_effect = [RuntimeError("batch insert failed"), None]
+        query_mock.return_value = pd.DataFrame([{"network": "192.0.2.0/24"}])
         organizations = pd.DataFrame(
-            [{"organizations_uid": "org-uid", "cyhy_db_name": "ORG"}]
+            [
+                {"organizations_uid": "org-uid-1", "cyhy_db_name": "ORG_A"},
+                {"organizations_uid": "org-uid-2", "cyhy_db_name": "ORG_B"},
+            ]
         )
 
         upsert_cyhy_cidrs.upsert_cyhy_cidrs(organizations)
 
-        self.assertEqual(connection.cursor.call_count, 2)
+        self.assertEqual(execute_mock.call_count, 2)
+        connection.rollback.assert_called_once_with()
         connection.commit.assert_called_once_with()
-        second_cursor.close.assert_called_once_with()
+        connection.close.assert_called_once_with()
+
+    @patch.object(upsert_cyhy_cidrs, "query_cyhy_assets")
+    @patch.object(upsert_cyhy_cidrs, "connect")
+    def test_missing_data_source_raises_and_closes_connection(
+        self,
+        connect_mock,
+        query_mock,
+    ):
+        """Raise ValueError and close the connection when the cyhy_db data source row is absent."""
+        connection = connect_mock.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = None
+        organizations = pd.DataFrame(
+            [{"organizations_uid": "org-uid", "cyhy_db_name": "ORG"}]
+        )
+
+        with self.assertRaisesRegex(ValueError, "cyhy_db"):
+            upsert_cyhy_cidrs.upsert_cyhy_cidrs(organizations)
+
+        query_mock.assert_not_called()
         connection.close.assert_called_once_with()
 
 
