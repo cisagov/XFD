@@ -1,12 +1,12 @@
 """Attachments section renderer for WAS reports."""
 
+# Third-Party Libraries
+from reportlab.lib import colors
+from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
-from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib import colors
-
-from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting import report_styles as styles
+from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import WasReportModel
 
 
@@ -154,20 +154,22 @@ def render_attachments_section(story: list, model: WasReportModel) -> None:
         colWidths=[2.5 * inch, 1.5 * inch],
     )
 
-    summary_style = TableStyle([
-        ("BACKGROUND", (0, 0), (0, -1), colors.lightgrey),
-        ("BACKGROUND", (1, 0), (1, -1), colors.white),
-        ("TEXTCOLOR", (0, 0), (-1, -1), gen.TABLE_TEXT),
-        ("ALIGN", (0, 0), (-1, -1), "LEFT"),
-        ("FONTNAME", (0, 0), (0, -1), "FranklinGothic-Bold"),
-        ("FONTNAME", (1, 0), (1, -1), "FranklinGothic"),
-        ("FONTSIZE", (0, 0), (-1, -1), styles.FONT_SIZE_BASE),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ("TOPPADDING", (0, 0), (-1, -1), 6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-    ])
+    summary_style = TableStyle(
+        [
+            ("BACKGROUND", (0, 0), (0, -1), colors.lightgrey),
+            ("BACKGROUND", (1, 0), (1, -1), colors.white),
+            ("TEXTCOLOR", (0, 0), (-1, -1), gen.TABLE_TEXT),
+            ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+            ("FONTNAME", (0, 0), (0, -1), "FranklinGothic-Bold"),
+            ("FONTNAME", (1, 0), (1, -1), "FranklinGothic"),
+            ("FONTSIZE", (0, 0), (-1, -1), styles.FONT_SIZE_BASE),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ]
+    )
 
     summary_table.setStyle(summary_style)
     story.append(summary_table)

@@ -1,12 +1,12 @@
 """Report card renderer for WAS reports."""
 
-from reportlab.lib.units import inch
-from reportlab.platypus import Paragraph, Spacer, Image, Table, TableStyle
-from reportlab.lib.styles import ParagraphStyle
+# Third-Party Libraries
 from reportlab.lib import colors
-
-from was_reports.reporting import reportlab_generator as gen
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import inch
+from reportlab.platypus import Image, Paragraph, Spacer, Table, TableStyle
 from was_reports.reporting import report_styles as styles
+from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import WasReportModel
 
 
@@ -63,19 +63,41 @@ def render_reportcard_section(story: list, model: WasReportModel) -> None:
     metrics_data = [
         # Row 1
         [
-            _create_metric_cell("Applications Scanned", str(card_data.num_apps), gen.DHS_LIGHT_BLUE),
-            _create_metric_cell("Total Vulnerabilities", str(card_data.total_vulns), _get_color(card_data.total_vulns > 0)),
-            _create_metric_cell("New Vulnerabilities", str(card_data.new_vulns), _get_color(card_data.new_vulns > 0)),
+            _create_metric_cell(
+                "Applications Scanned", str(card_data.num_apps), gen.DHS_LIGHT_BLUE
+            ),
+            _create_metric_cell(
+                "Total Vulnerabilities",
+                str(card_data.total_vulns),
+                _get_color(card_data.total_vulns > 0),
+            ),
+            _create_metric_cell(
+                "New Vulnerabilities",
+                str(card_data.new_vulns),
+                _get_color(card_data.new_vulns > 0),
+            ),
         ],
         # Row 2
         [
-            _create_metric_cell("Information Findings", str(card_data.total_info), gen.DHS_LIGHT_BLUE),
-            _create_metric_cell("Reopened", str(card_data.reopened), _get_color(card_data.reopened > 0)),
-            _create_metric_cell("Sensitive Content", str(card_data.sensitive), _get_color(card_data.sensitive > 0)),
+            _create_metric_cell(
+                "Information Findings", str(card_data.total_info), gen.DHS_LIGHT_BLUE
+            ),
+            _create_metric_cell(
+                "Reopened", str(card_data.reopened), _get_color(card_data.reopened > 0)
+            ),
+            _create_metric_cell(
+                "Sensitive Content",
+                str(card_data.sensitive),
+                _get_color(card_data.sensitive > 0),
+            ),
         ],
         # Row 3
         [
-            _create_metric_cell("Fixed to Date", str(card_data.fixed_to_date), _get_fixed_color(card_data.fixed_to_date)),
+            _create_metric_cell(
+                "Fixed to Date",
+                str(card_data.fixed_to_date),
+                _get_fixed_color(card_data.fixed_to_date),
+            ),
             Paragraph("", label_style),  # Empty cell
             Paragraph("", label_style),  # Empty cell
         ],
@@ -88,16 +110,18 @@ def render_reportcard_section(story: list, model: WasReportModel) -> None:
     )
 
     # Apply table styling
-    table_style = TableStyle([
-        # Borders
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-        ("LEFTPADDING", (0, 0), (-1, -1), 12),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 12),
-        ("TOPPADDING", (0, 0), (-1, -1), 12),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
-        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-    ])
+    table_style = TableStyle(
+        [
+            # Borders
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+            ("LEFTPADDING", (0, 0), (-1, -1), 12),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+            ("TOPPADDING", (0, 0), (-1, -1), 12),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ]
+    )
 
     metrics_table.setStyle(table_style)
     story.append(metrics_table)
@@ -112,7 +136,8 @@ def render_reportcard_section(story: list, model: WasReportModel) -> None:
         try:
             severity_img = Image(
                 str(charts.severity_table),
-                width=styles.OWASP_GRAPH_WIDTH_PX * 0.0352778,  # Convert pixels to inches (96 DPI)
+                width=styles.OWASP_GRAPH_WIDTH_PX
+                * 0.0352778,  # Convert pixels to inches (96 DPI)
                 height=styles.SEVERITY_TABLE_HEIGHT_PX * 0.0352778,
             )
             story.append(severity_img)
@@ -129,7 +154,8 @@ def render_reportcard_section(story: list, model: WasReportModel) -> None:
         try:
             owasp_img = Image(
                 str(charts.owasp_graph),
-                width=styles.OWASP_GRAPH_WIDTH_PX * 0.0352778,  # Convert pixels to inches (96 DPI)
+                width=styles.OWASP_GRAPH_WIDTH_PX
+                * 0.0352778,  # Convert pixels to inches (96 DPI)
                 height=styles.OWASP_GRAPH_HEIGHT_PX * 0.0352778,
             )
             story.append(owasp_img)
@@ -167,7 +193,9 @@ def _create_metric_cell(label: str, value: str, color) -> Paragraph:
     )
 
     # Create cell content as nested table for better alignment
-    cell_content = f"{label}<br/><font size=22 color='#{_color_to_hex(color)}'>{value}</font>"
+    cell_content = (
+        f"{label}<br/><font size=22 color='#{_color_to_hex(color)}'>{value}</font>"
+    )
     return Paragraph(cell_content, label_style)
 
 
@@ -209,11 +237,11 @@ def _color_to_hex(color_obj) -> str:
         Hex color string (e.g., "5e9732")
     """
     # Handle HexColor
-    if hasattr(color_obj, 'hexValue'):
+    if hasattr(color_obj, "hexValue"):
         return color_obj.hexValue()
 
     # Handle CMYKColor - convert to RGB first
-    if hasattr(color_obj, 'cyan'):
+    if hasattr(color_obj, "cyan"):
         rgb = color_obj.rgb()
         # rgb() returns a tuple (r, g, b) with values 0-1
         if isinstance(rgb, tuple):

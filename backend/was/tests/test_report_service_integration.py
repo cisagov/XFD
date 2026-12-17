@@ -1,11 +1,12 @@
 """Integration tests for ReportLab renderer in report service pipeline."""
 
-from datetime import datetime, date
+# Standard Python Libraries
+from datetime import date, datetime
 from pathlib import Path
 import tempfile
 
+# Third-Party Libraries
 import pytest
-
 from was_reports.reporting import model_builder
 from was_reports.reporting.report_model import (
     Attachment,
@@ -64,7 +65,9 @@ class TestModelBuilder:
         assert model.report_card.num_apps == 5
         assert model.report_card.total_vulns == 7
 
-    def test_build_report_model_metrics_conversion(self, sample_template_data, sample_output_dir):
+    def test_build_report_model_metrics_conversion(
+        self, sample_template_data, sample_output_dir
+    ):
         """Metrics should be converted from string to int."""
         asset_dir = report_resource_root()
         report_date = date(2026, 12, 15)
@@ -84,7 +87,9 @@ class TestModelBuilder:
         assert isinstance(model.report_card.reopened, int)
         assert isinstance(model.report_card.sensitive, int)
 
-    def test_build_report_model_attachments(self, sample_template_data, sample_output_dir):
+    def test_build_report_model_attachments(
+        self, sample_template_data, sample_output_dir
+    ):
         """Attachments should be built from template_data."""
         asset_dir = report_resource_root()
         report_date = date(2026, 12, 15)
@@ -101,7 +106,9 @@ class TestModelBuilder:
         assert model.attachments[0].title == "Findings List"
         assert model.attachments[1].title == "Vulns by Webapp and Severity"
 
-    def test_build_report_model_no_detail_pdf_when_empty(self, sample_template_data, sample_output_dir):
+    def test_build_report_model_no_detail_pdf_when_empty(
+        self, sample_template_data, sample_output_dir
+    ):
         """Detail PDF should be None when PdfFile is empty."""
         asset_dir = report_resource_root()
         report_date = date(2026, 12, 15)
@@ -116,7 +123,9 @@ class TestModelBuilder:
 
         assert model.detail_pdf is None
 
-    def test_build_report_model_with_detail_pdf(self, sample_template_data, sample_output_dir):
+    def test_build_report_model_with_detail_pdf(
+        self, sample_template_data, sample_output_dir
+    ):
         """Detail PDF should be included when PdfFile has content."""
         asset_dir = report_resource_root()
         report_date = date(2026, 12, 15)

@@ -1,9 +1,11 @@
 """Tests for methodology section rendering."""
 
+# Standard Python Libraries
 from pathlib import Path
 
+# Third-Party Libraries
 import pytest
-
+from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.methodology_renderer import render_methodology_section
 from was_reports.reporting.report_model import (
     ChartPaths,
@@ -11,7 +13,6 @@ from was_reports.reporting.report_model import (
     ReportCardData,
     WasReportModel,
 )
-from was_reports.reporting import reportlab_generator as gen
 from was_reports.resources import report_resource_root
 
 
@@ -29,8 +30,13 @@ class TestRenderMethodologySection:
                 name_width_cm=8.5,
             ),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -71,6 +77,7 @@ class TestRenderMethodologySection:
 
     def test_render_methodology_contains_severity_table(self, sample_model):
         """Methodology section should contain severity reference table."""
+        # Third-Party Libraries
         from reportlab.platypus import Table
 
         gen.register_fonts(sample_model.asset_dir)
@@ -84,6 +91,7 @@ class TestRenderMethodologySection:
 
     def test_severity_table_has_correct_rows(self, sample_model):
         """Severity table should have 6 rows (header + 5 severity levels)."""
+        # Third-Party Libraries
         from reportlab.platypus import Table
 
         gen.register_fonts(sample_model.asset_dir)
@@ -100,6 +108,7 @@ class TestRenderMethodologySection:
 
     def test_severity_table_has_correct_columns(self, sample_model):
         """Severity table should have 3 columns (Level, Severity, Description)."""
+        # Third-Party Libraries
         from reportlab.platypus import Table
 
         gen.register_fonts(sample_model.asset_dir)
@@ -166,6 +175,7 @@ class TestRenderMethodologySection:
 
     def test_methodology_section_has_proper_spacing(self, sample_model):
         """Methodology section should have proper spacing between elements."""
+        # Third-Party Libraries
         from reportlab.platypus import Spacer
 
         gen.register_fonts(sample_model.asset_dir)
@@ -190,8 +200,13 @@ class TestRenderMethodologySection:
                     name_width_cm=6.0,
                 ),
                 report_card=ReportCardData(
-                    num_apps=1, total_info=0, fixed_to_date=0,
-                    total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+                    num_apps=1,
+                    total_info=0,
+                    fixed_to_date=0,
+                    total_vulns=0,
+                    new_vulns=0,
+                    reopened=0,
+                    sensitive=0,
                 ),
                 charts=ChartPaths(
                     severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -206,8 +221,13 @@ class TestRenderMethodologySection:
                     name_width_cm=10.0,
                 ),
                 report_card=ReportCardData(
-                    num_apps=100, total_info=500, fixed_to_date=1000,
-                    total_vulns=50, new_vulns=10, reopened=5, sensitive=20,
+                    num_apps=100,
+                    total_info=500,
+                    fixed_to_date=1000,
+                    total_vulns=50,
+                    new_vulns=10,
+                    reopened=5,
+                    sensitive=20,
                 ),
                 charts=ChartPaths(
                     severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -221,7 +241,9 @@ class TestRenderMethodologySection:
             story = []
             render_methodology_section(story, model)
 
-            assert len(story) > 0, f"Story should work with model: {model.cover.org_name}"
+            assert (
+                len(story) > 0
+            ), f"Story should work with model: {model.cover.org_name}"
 
     def test_methodology_table_readable(self, sample_model):
         """Methodology table should be properly formatted for readability."""

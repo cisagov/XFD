@@ -1,12 +1,12 @@
 """Introduction and how-to-use sections renderer for WAS reports."""
 
-from reportlab.lib.units import inch
-from reportlab.platypus import Paragraph, Spacer, PageBreak, NextPageTemplate
+# Third-Party Libraries
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import inch
+from reportlab.platypus import NextPageTemplate, PageBreak, Paragraph, Spacer
 from reportlab.platypus.tableofcontents import TableOfContents
-
-from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting import report_styles as styles
+from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import WasReportModel
 
 

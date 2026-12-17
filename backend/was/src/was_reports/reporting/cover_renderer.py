@@ -1,11 +1,11 @@
 """Cover page renderer for WAS reports."""
 
-from reportlab.lib.units import cm, inch
-from reportlab.platypus import Paragraph, Spacer, PageBreak, NextPageTemplate
+# Third-Party Libraries
 from reportlab.lib.styles import ParagraphStyle
-
-from was_reports.reporting import reportlab_generator as gen
+from reportlab.lib.units import cm, inch
+from reportlab.platypus import NextPageTemplate, PageBreak, Paragraph, Spacer
 from was_reports.reporting import report_styles as styles
+from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import WasReportModel
 
 

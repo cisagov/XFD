@@ -1,9 +1,11 @@
 """Tests for attachments section rendering."""
 
+# Standard Python Libraries
 from pathlib import Path
 
+# Third-Party Libraries
 import pytest
-
+from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.attachments_renderer import render_attachments_section
 from was_reports.reporting.report_model import (
     Attachment,
@@ -12,7 +14,6 @@ from was_reports.reporting.report_model import (
     ReportCardData,
     WasReportModel,
 )
-from was_reports.reporting import reportlab_generator as gen
 from was_reports.resources import report_resource_root
 
 
@@ -89,7 +90,9 @@ class TestRenderAttachmentsSection:
             asset_dir=asset_dir,
         )
 
-    def test_render_attachments_section_adds_to_story(self, sample_model_with_attachments):
+    def test_render_attachments_section_adds_to_story(
+        self, sample_model_with_attachments
+    ):
         """render_attachments_section should add elements to the story."""
         gen.register_fonts(sample_model_with_attachments.asset_dir)
 
@@ -109,8 +112,11 @@ class TestRenderAttachmentsSection:
         # Story should not be empty
         assert len(story) > 0
 
-    def test_render_attachments_contains_summary_table(self, sample_model_with_attachments):
+    def test_render_attachments_contains_summary_table(
+        self, sample_model_with_attachments
+    ):
         """Attachments section should contain summary table."""
+        # Third-Party Libraries
         from reportlab.platypus import Table
 
         gen.register_fonts(sample_model_with_attachments.asset_dir)
@@ -122,7 +128,9 @@ class TestRenderAttachmentsSection:
         tables = [el for el in story if isinstance(el, Table)]
         assert len(tables) > 0, "Story should contain summary table"
 
-    def test_render_attachments_lists_all_csv_files(self, sample_model_with_attachments):
+    def test_render_attachments_lists_all_csv_files(
+        self, sample_model_with_attachments
+    ):
         """Attachments section should list all 6 CSV attachments."""
         gen.register_fonts(sample_model_with_attachments.asset_dir)
 
@@ -132,7 +140,9 @@ class TestRenderAttachmentsSection:
         # Should have 6 CSV attachments + 1 Details PDF
         assert len(story) > 10, "Should have multiple attachment entries"
 
-    def test_render_attachments_includes_details_pdf_when_conditional(self, sample_model_with_attachments):
+    def test_render_attachments_includes_details_pdf_when_conditional(
+        self, sample_model_with_attachments
+    ):
         """Details PDF should be included when num_apps < 35."""
         gen.register_fonts(sample_model_with_attachments.asset_dir)
 
@@ -196,8 +206,13 @@ class TestRenderAttachmentsSection:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=5, total_info=5, fixed_to_date=5,
-                total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+                num_apps=5,
+                total_info=5,
+                fixed_to_date=5,
+                total_vulns=0,
+                new_vulns=0,
+                reopened=0,
+                sensitive=0,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -214,7 +229,9 @@ class TestRenderAttachmentsSection:
         # Should still render section with intro and summary
         assert len(story) > 0
 
-    def test_render_attachments_uses_table_text_color(self, sample_model_with_attachments):
+    def test_render_attachments_uses_table_text_color(
+        self, sample_model_with_attachments
+    ):
         """Attachments section should use TABLE_TEXT color."""
         gen.register_fonts(sample_model_with_attachments.asset_dir)
 
@@ -224,7 +241,9 @@ class TestRenderAttachmentsSection:
         # Story should be built successfully with TABLE_TEXT colors
         assert len(story) > 0
 
-    def test_render_attachments_includes_intro_text(self, sample_model_with_attachments):
+    def test_render_attachments_includes_intro_text(
+        self, sample_model_with_attachments
+    ):
         """Attachments section should include introductory instructions."""
         gen.register_fonts(sample_model_with_attachments.asset_dir)
 
@@ -236,6 +255,7 @@ class TestRenderAttachmentsSection:
 
     def test_render_attachments_has_proper_spacing(self, sample_model_with_attachments):
         """Attachments section should have proper spacing."""
+        # Third-Party Libraries
         from reportlab.platypus import Spacer
 
         gen.register_fonts(sample_model_with_attachments.asset_dir)
@@ -270,8 +290,13 @@ class TestRenderAttachmentsSection:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=5, total_info=5, fixed_to_date=5,
-                total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+                num_apps=5,
+                total_info=5,
+                fixed_to_date=5,
+                total_vulns=0,
+                new_vulns=0,
+                reopened=0,
+                sensitive=0,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -293,7 +318,9 @@ class TestRenderAttachmentsSection:
         # Should render all attachments
         assert len(story) > 15, "Should have many elements for all attachments"
 
-    def test_render_attachments_summary_counts_correct(self, sample_model_with_attachments):
+    def test_render_attachments_summary_counts_correct(
+        self, sample_model_with_attachments
+    ):
         """Summary table should show correct counts."""
         gen.register_fonts(sample_model_with_attachments.asset_dir)
 

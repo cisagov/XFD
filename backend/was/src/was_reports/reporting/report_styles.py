@@ -98,14 +98,10 @@ SEVERITY_TABLE_HEIGHT_PX = 144
 OWASP_GRAPH_WIDTH_PX = 648
 OWASP_GRAPH_HEIGHT_PX = 280
 
-# Report card placement — LaTeX put(x, y) coordinates from template 
+# Report card placement — LaTeX put(x, y) coordinates from template
 # These are reference values; the renderer must translate to ReportLab coordinates.
 RC_CHART_SEVERITY_X = 37
 RC_CHART_SEVERITY_Y = 340
 RC_CHART_OWASP_X = 37
 RC_CHART_OWASP_Y = 110
 RC_CHART_DISPLAY_WIDTH_IN = 6.75
-
-
-
-

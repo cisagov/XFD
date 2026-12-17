@@ -1,11 +1,12 @@
 """PDF-level validation tests for ReportLab-generated WAS reports."""
 
+# Standard Python Libraries
 from datetime import date
 from pathlib import Path
 import tempfile
 
+# Third-Party Libraries
 import pytest
-
 from was_reports.reporting import (
     attachments_embedder,
     model_builder,
@@ -89,6 +90,7 @@ class TestPDFValidation:
     def test_pdf_is_readable(self, generated_pdf):
         """PDF should be readable by pikepdf."""
         pytest.importorskip("pikepdf")
+        # Third-Party Libraries
         import pikepdf
 
         # Should not raise
@@ -98,6 +100,7 @@ class TestPDFValidation:
     def test_pdf_has_multiple_pages(self, generated_pdf):
         """PDF should have multiple pages (cover, TOC, content)."""
         pytest.importorskip("pikepdf")
+        # Third-Party Libraries
         import pikepdf
 
         with pikepdf.open(str(generated_pdf)) as pdf:
@@ -107,6 +110,7 @@ class TestPDFValidation:
     def test_pdf_page_size_is_letter(self, generated_pdf):
         """PDF pages should be letter size."""
         pytest.importorskip("pikepdf")
+        # Third-Party Libraries
         import pikepdf
 
         with pikepdf.open(str(generated_pdf)) as pdf:
@@ -123,6 +127,7 @@ class TestPDFValidation:
     def test_pdf_has_cover_page(self, generated_pdf):
         """First page should be cover page."""
         pytest.importorskip("pikepdf")
+        # Third-Party Libraries
         import pikepdf
 
         with pikepdf.open(str(generated_pdf)) as pdf:
@@ -132,6 +137,7 @@ class TestPDFValidation:
     def test_pdf_has_toc_page(self, generated_pdf):
         """Second page should be table of contents."""
         pytest.importorskip("pikepdf")
+        # Third-Party Libraries
         import pikepdf
 
         with pikepdf.open(str(generated_pdf)) as pdf:
@@ -141,6 +147,7 @@ class TestPDFValidation:
     def test_pdf_has_content_pages(self, generated_pdf):
         """PDF should have content pages after TOC."""
         pytest.importorskip("pikepdf")
+        # Third-Party Libraries
         import pikepdf
 
         with pikepdf.open(str(generated_pdf)) as pdf:
@@ -162,8 +169,9 @@ class TestPDFValidation:
     def test_pdf_encrypted_still_valid(self, generated_pdf):
         """Encrypted PDF should still be valid."""
         pytest.importorskip("pikepdf")
-        from was_reports.reporting.pdf_security import encrypt_pdf_in_place
+        # Third-Party Libraries
         import pikepdf
+        from was_reports.reporting.pdf_security import encrypt_pdf_in_place
 
         # Encrypt with password
         encrypted_pdf = encrypt_pdf_in_place(generated_pdf, "test_password")
@@ -273,8 +281,13 @@ class TestPDFValidation:
                 name_width_cm=18.0,  # Maximum width for long names
             ),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -321,8 +334,13 @@ class TestPDFValidation:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -359,8 +377,13 @@ class TestPDFValidation:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",

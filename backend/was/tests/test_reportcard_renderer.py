@@ -1,17 +1,18 @@
 """Tests for report card rendering."""
 
+# Standard Python Libraries
 from pathlib import Path
 
+# Third-Party Libraries
 import pytest
-
-from was_reports.reporting.reportcard_renderer import render_reportcard_section
+from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import (
     ChartPaths,
     CoverPageData,
     ReportCardData,
     WasReportModel,
 )
-from was_reports.reporting import reportlab_generator as gen
+from was_reports.reporting.reportcard_renderer import render_reportcard_section
 from was_reports.resources import report_resource_root
 
 
@@ -66,6 +67,7 @@ class TestRenderReportcardSection:
 
     def test_render_reportcard_contains_metrics_table(self, sample_model):
         """Report card should contain metrics table."""
+        # Third-Party Libraries
         from reportlab.platypus import Table
 
         gen.register_fonts(sample_model.asset_dir)
@@ -79,6 +81,7 @@ class TestRenderReportcardSection:
 
     def test_render_reportcard_contains_chart_images(self, sample_model):
         """Report card should contain chart images."""
+        # Third-Party Libraries
         from reportlab.platypus import Image
 
         gen.register_fonts(sample_model.asset_dir)
@@ -102,8 +105,13 @@ class TestRenderReportcardSection:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=5, total_info=5, fixed_to_date=100,
-                total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+                num_apps=5,
+                total_info=5,
+                fixed_to_date=100,
+                total_vulns=0,
+                new_vulns=0,
+                reopened=0,
+                sensitive=0,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -129,8 +137,13 @@ class TestRenderReportcardSection:
                 name_width_cm=8.5,
             ),
             report_card=ReportCardData(
-                num_apps=50, total_info=500, fixed_to_date=0,
-                total_vulns=150, new_vulns=45, reopened=12, sensitive=25,
+                num_apps=50,
+                total_info=500,
+                fixed_to_date=0,
+                total_vulns=150,
+                new_vulns=45,
+                reopened=12,
+                sensitive=25,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -181,8 +194,13 @@ class TestRenderReportcardSection:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=Path("/nonexistent/severity.png"),
@@ -209,6 +227,7 @@ class TestRenderReportcardSection:
 
     def test_fixed_to_date_color_logic(self):
         """Fixed to date should be green if >0, amber if 0."""
+        # Third-Party Libraries
         from was_reports.reporting.reportcard_renderer import _get_fixed_color
 
         # Green if > 0
@@ -224,6 +243,7 @@ class TestRenderReportcardSection:
 
     def test_metric_color_logic(self):
         """Metrics should be green if 0 (good), red if >0 (bad)."""
+        # Third-Party Libraries
         from was_reports.reporting.reportcard_renderer import _get_color
 
         # Green if false (metric is 0, which is good)
@@ -236,6 +256,7 @@ class TestRenderReportcardSection:
 
     def test_render_reportcard_has_proper_spacing(self, sample_model):
         """Report card section should have proper spacing."""
+        # Third-Party Libraries
         from reportlab.platypus import Spacer
 
         gen.register_fonts(sample_model.asset_dir)

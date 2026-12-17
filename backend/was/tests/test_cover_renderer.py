@@ -1,10 +1,12 @@
 """Tests for cover page rendering."""
 
+# Standard Python Libraries
 from pathlib import Path
 
+# Third-Party Libraries
 import pytest
 from reportlab.lib.colors import CMYKColor
-
+from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.cover_renderer import render_cover_page
 from was_reports.reporting.report_model import (
     ChartPaths,
@@ -12,7 +14,6 @@ from was_reports.reporting.report_model import (
     ReportCardData,
     WasReportModel,
 )
-from was_reports.reporting import reportlab_generator as gen
 from was_reports.resources import report_resource_root
 
 
@@ -30,8 +31,13 @@ class TestRenderCoverPage:
                 name_width_cm=8.5,
             ),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -73,6 +79,7 @@ class TestRenderCoverPage:
 
     def test_render_cover_page_adds_page_break(self, sample_model):
         """render_cover_page should add a PageBreak at the end."""
+        # Third-Party Libraries
         from reportlab.platypus import PageBreak
 
         gen.register_fonts(sample_model.asset_dir)
@@ -95,8 +102,13 @@ class TestRenderCoverPage:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=0, fixed_to_date=0,
-                total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+                num_apps=1,
+                total_info=0,
+                fixed_to_date=0,
+                total_vulns=0,
+                new_vulns=0,
+                reopened=0,
+                sensitive=0,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -123,8 +135,13 @@ class TestRenderCoverPage:
                 name_width_cm=18.0,
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=0, fixed_to_date=0,
-                total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+                num_apps=1,
+                total_info=0,
+                fixed_to_date=0,
+                total_vulns=0,
+                new_vulns=0,
+                reopened=0,
+                sensitive=0,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -157,8 +174,13 @@ class TestRenderCoverPage:
                     name_width_cm=8.5,
                 ),
                 report_card=ReportCardData(
-                    num_apps=1, total_info=0, fixed_to_date=0,
-                    total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+                    num_apps=1,
+                    total_info=0,
+                    fixed_to_date=0,
+                    total_vulns=0,
+                    new_vulns=0,
+                    reopened=0,
+                    sensitive=0,
                 ),
                 charts=ChartPaths(
                     severity_table=asset_dir / "assets" / "owasp_graph.png",

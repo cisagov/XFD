@@ -1,12 +1,12 @@
 """Methodology section renderer for WAS reports."""
 
+# Third-Party Libraries
+from reportlab.lib import colors
+from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
-from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib import colors
-
-from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting import report_styles as styles
+from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import WasReportModel
 
 
@@ -81,7 +81,9 @@ def render_methodology_section(story: list, model: WasReportModel) -> None:
     story.append(Spacer(1, 0.3 * inch))
 
     # Severity table heading
-    severity_heading = Paragraph("Vulnerability Severity Level Reference", heading_style)
+    severity_heading = Paragraph(
+        "Vulnerability Severity Level Reference", heading_style
+    )
     story.append(severity_heading)
     story.append(Spacer(1, 0.2 * inch))
 
@@ -97,7 +99,10 @@ def render_methodology_section(story: list, model: WasReportModel) -> None:
         [
             Paragraph("1", table_cell_style),
             Paragraph("Minimal", table_cell_style),
-            Paragraph("Basic information disclosure with minimal security impact.", table_cell_style),
+            Paragraph(
+                "Basic information disclosure with minimal security impact.",
+                table_cell_style,
+            ),
         ],
         # Level 2
         [
@@ -115,13 +120,19 @@ def render_methodology_section(story: list, model: WasReportModel) -> None:
         [
             Paragraph("4", table_cell_style),
             Paragraph("Critical", table_cell_style),
-            Paragraph("Highly sensitive content exposure, XSS, SQL injection, or similar vulnerabilities.", table_cell_style),
+            Paragraph(
+                "Highly sensitive content exposure, XSS, SQL injection, or similar vulnerabilities.",
+                table_cell_style,
+            ),
         ],
         # Level 5
         [
             Paragraph("5", table_cell_style),
             Paragraph("Urgent", table_cell_style),
-            Paragraph("Vulnerabilities that could compromise the data store or allow command execution.", table_cell_style),
+            Paragraph(
+                "Vulnerabilities that could compromise the data store or allow command execution.",
+                table_cell_style,
+            ),
         ],
     ]
 
@@ -133,36 +144,45 @@ def render_methodology_section(story: list, model: WasReportModel) -> None:
     )
 
     # Apply table styling
-    table_style = TableStyle([
-        # Header row - DHS_BLUE background
-        ("BACKGROUND", (0, 0), (-1, 0), gen.TABLE_HEADER_BG),
-        ("TEXTCOLOR", (0, 0), (-1, 0), gen.DHS_WHITE),
-        ("ALIGN", (0, 0), (-1, 0), "CENTER"),
-        ("VALIGN", (0, 0), (-1, 0), "MIDDLE"),
-        ("FONTNAME", (0, 0), (-1, 0), "FranklinGothic-Bold"),
-        ("FONTSIZE", (0, 0), (-1, 0), styles.FONT_SIZE_BASE),
-
-        # Alternating row colors - rows 1,3,5 get light blue, rows 2,4 stay white
-        ("BACKGROUND", (0, 1), (-1, 1), colors.white),
-        ("BACKGROUND", (0, 2), (-1, 2), HexColorToReportlab(styles.METHODOLOGY_ALT_ROW)),
-        ("BACKGROUND", (0, 3), (-1, 3), colors.white),
-        ("BACKGROUND", (0, 4), (-1, 4), HexColorToReportlab(styles.METHODOLOGY_ALT_ROW)),
-        ("BACKGROUND", (0, 5), (-1, 5), colors.white),
-
-        # Text styling for all cells
-        ("ALIGN", (0, 1), (-1, -1), "LEFT"),
-        ("VALIGN", (0, 1), (-1, -1), "MIDDLE"),
-        ("FONTNAME", (0, 1), (-1, -1), "FranklinGothic"),
-        ("FONTSIZE", (0, 1), (-1, -1), styles.FONT_SIZE_BASE),
-        ("TEXTCOLOR", (0, 1), (-1, -1), gen.TABLE_TEXT),
-
-        # Borders
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-    ])
+    table_style = TableStyle(
+        [
+            # Header row - DHS_BLUE background
+            ("BACKGROUND", (0, 0), (-1, 0), gen.TABLE_HEADER_BG),
+            ("TEXTCOLOR", (0, 0), (-1, 0), gen.DHS_WHITE),
+            ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+            ("VALIGN", (0, 0), (-1, 0), "MIDDLE"),
+            ("FONTNAME", (0, 0), (-1, 0), "FranklinGothic-Bold"),
+            ("FONTSIZE", (0, 0), (-1, 0), styles.FONT_SIZE_BASE),
+            # Alternating row colors - rows 1,3,5 get light blue, rows 2,4 stay white
+            ("BACKGROUND", (0, 1), (-1, 1), colors.white),
+            (
+                "BACKGROUND",
+                (0, 2),
+                (-1, 2),
+                HexColorToReportlab(styles.METHODOLOGY_ALT_ROW),
+            ),
+            ("BACKGROUND", (0, 3), (-1, 3), colors.white),
+            (
+                "BACKGROUND",
+                (0, 4),
+                (-1, 4),
+                HexColorToReportlab(styles.METHODOLOGY_ALT_ROW),
+            ),
+            ("BACKGROUND", (0, 5), (-1, 5), colors.white),
+            # Text styling for all cells
+            ("ALIGN", (0, 1), (-1, -1), "LEFT"),
+            ("VALIGN", (0, 1), (-1, -1), "MIDDLE"),
+            ("FONTNAME", (0, 1), (-1, -1), "FranklinGothic"),
+            ("FONTSIZE", (0, 1), (-1, -1), styles.FONT_SIZE_BASE),
+            ("TEXTCOLOR", (0, 1), (-1, -1), gen.TABLE_TEXT),
+            # Borders
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ]
+    )
 
     severity_table.setStyle(table_style)
     story.append(severity_table)

@@ -6,9 +6,12 @@ Run with: pytest tests/test_pdf_demo.py::test_generate_sample_pdf -v -s
 The generated PDF will be saved to: /tmp/was_report_demo.pdf
 """
 
-import tempfile
+# Standard Python Libraries
 from pathlib import Path
+import tempfile
 
+# Third-Party Libraries
+from was_reports.reporting import reportlab_generator
 from was_reports.reporting.report_model import (
     Attachment,
     ChartPaths,
@@ -17,7 +20,6 @@ from was_reports.reporting.report_model import (
     WasReportModel,
     compute_name_width_cm,
 )
-from was_reports.reporting import reportlab_generator
 from was_reports.resources import report_resource_root
 
 

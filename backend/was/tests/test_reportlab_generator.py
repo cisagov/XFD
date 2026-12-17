@@ -1,12 +1,13 @@
 """Tests for ReportLab font registration and page templates."""
 
-import tempfile
+# Standard Python Libraries
 from pathlib import Path
+import tempfile
 
+# Third-Party Libraries
 import pytest
 from reportlab.lib.colors import CMYKColor, Color
 from reportlab.pdfbase import pdfmetrics
-
 from was_reports.reporting import reportlab_generator as gen
 from was_reports.resources import report_resource_root
 
@@ -86,7 +87,9 @@ class TestRegisterFonts:
             fake_asset_dir = Path(tmpdir)
 
             # This should raise because assets/fonts directory doesn't exist
-            with pytest.raises(Exception):  # FileNotFoundError or ValueError from ReportLab
+            with pytest.raises(
+                Exception
+            ):  # FileNotFoundError or ValueError from ReportLab
                 gen.register_fonts(fake_asset_dir)
 
     def test_register_fonts_missing_font_file_raises(self):
@@ -99,7 +102,9 @@ class TestRegisterFonts:
             fonts_dir.mkdir(parents=True)
 
             # This should raise because font files are missing
-            with pytest.raises(Exception):  # FileNotFoundError or ValueError from ReportLab
+            with pytest.raises(
+                Exception
+            ):  # FileNotFoundError or ValueError from ReportLab
                 gen.register_fonts(fake_asset_dir)
 
 
@@ -183,6 +188,7 @@ class TestWasDocTemplate:
 
     def test_pagesize_is_letter(self):
         """WasDocTemplate pagesize should be letter."""
+        # Third-Party Libraries
         from reportlab.lib.pagesizes import letter
 
         asset_dir = report_resource_root()
@@ -227,12 +233,15 @@ class TestWasDocTemplate:
             for template in doc.pageTemplates:
                 for frame in template.frames:
                     assert frame.width > 0, f"Frame {frame.id} width should be positive"
-                    assert frame.height > 0, f"Frame {frame.id} height should be positive"
+                    assert (
+                        frame.height > 0
+                    ), f"Frame {frame.id} height should be positive"
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 
     def test_frame_dimensions_within_page_bounds(self):
         """Frame dimensions should be within page bounds."""
+        # Third-Party Libraries
         from reportlab.lib.pagesizes import letter
 
         asset_dir = report_resource_root()
@@ -249,13 +258,21 @@ class TestWasDocTemplate:
             for template in doc.pageTemplates:
                 for frame in template.frames:
                     # Frame should fit within page
-                    assert frame.x1 >= 0, f"Frame {frame.id} x1={frame.x1} should be >= 0"
-                    assert frame.y1 >= 0, f"Frame {frame.id} y1={frame.y1} should be >= 0"
+                    assert (
+                        frame.x1 >= 0
+                    ), f"Frame {frame.id} x1={frame.x1} should be >= 0"
+                    assert (
+                        frame.y1 >= 0
+                    ), f"Frame {frame.id} y1={frame.y1} should be >= 0"
                     # Right edge of frame should not exceed page width
                     x2 = frame.x1 + frame.width
-                    assert x2 <= page_width, f"Frame {frame.id} right edge {x2} exceeds page width {page_width}"
+                    assert (
+                        x2 <= page_width
+                    ), f"Frame {frame.id} right edge {x2} exceeds page width {page_width}"
                     # Top edge of frame should not exceed page height
                     y2 = frame.y1 + frame.height
-                    assert y2 <= page_height, f"Frame {frame.id} top edge {y2} exceeds page height {page_height}"
+                    assert (
+                        y2 <= page_height
+                    ), f"Frame {frame.id} top edge {y2} exceeds page height {page_height}"
         finally:
             Path(tmp_path).unlink(missing_ok=True)

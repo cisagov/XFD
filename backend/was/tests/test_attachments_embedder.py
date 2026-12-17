@@ -1,14 +1,16 @@
 """Tests for PDF attachment embedding with pikepdf."""
 
-import tempfile
+# Standard Python Libraries
 from pathlib import Path
+import tempfile
 
+# Third-Party Libraries
 import pytest
-
+from was_reports.reporting import reportlab_generator
 from was_reports.reporting.attachments_embedder import (
     embed_attachments_in_pdf,
-    get_embedded_attachments,
     extract_attachment_file,
+    get_embedded_attachments,
 )
 from was_reports.reporting.report_model import (
     Attachment,
@@ -17,7 +19,6 @@ from was_reports.reporting.report_model import (
     ReportCardData,
     WasReportModel,
 )
-from was_reports.reporting import reportlab_generator
 from was_reports.resources import report_resource_root
 
 
@@ -101,8 +102,13 @@ class TestAttachmentsEmbedder:
         model = WasReportModel(
             cover=CoverPageData("Test", "15 Dec 2026", 6.0),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=sample_attachment_files["findings.csv"],
@@ -136,8 +142,13 @@ class TestAttachmentsEmbedder:
         model = WasReportModel(
             cover=CoverPageData("Test", "15 Dec 2026", 6.0),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=sample_attachment_files["findings.csv"],
@@ -170,8 +181,13 @@ class TestAttachmentsEmbedder:
         model = WasReportModel(
             cover=CoverPageData("Test", "15 Dec 2026", 6.0),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=sample_attachment_files["findings.csv"],
@@ -210,8 +226,13 @@ class TestAttachmentsEmbedder:
         model = WasReportModel(
             cover=CoverPageData("Test", "15 Dec 2026", 6.0),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=sample_attachment_files["findings.csv"],
@@ -249,8 +270,13 @@ class TestAttachmentsEmbedder:
         model = WasReportModel(
             cover=CoverPageData("Test", "15 Dec 2026", 6.0),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=sample_attachment_files["findings.csv"],
@@ -285,8 +311,13 @@ class TestAttachmentsEmbedder:
         model = WasReportModel(
             cover=CoverPageData("Test", "15 Dec 2026", 6.0),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=sample_attachment_files["findings.csv"],
@@ -328,8 +359,13 @@ class TestAttachmentsEmbedder:
         model = WasReportModel(
             cover=CoverPageData("Test", "15 Dec 2026", 6.0),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=sample_attachment_files["findings.csv"],

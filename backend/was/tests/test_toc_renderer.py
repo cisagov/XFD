@@ -1,17 +1,18 @@
 """Tests for table of contents rendering."""
 
+# Standard Python Libraries
 from pathlib import Path
 
+# Third-Party Libraries
 import pytest
-
-from was_reports.reporting.toc_renderer import render_toc_page, TOC_ENTRIES
+from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import (
     ChartPaths,
     CoverPageData,
     ReportCardData,
     WasReportModel,
 )
-from was_reports.reporting import reportlab_generator as gen
+from was_reports.reporting.toc_renderer import TOC_ENTRIES, render_toc_page
 from was_reports.resources import report_resource_root
 
 
@@ -29,8 +30,13 @@ class TestRenderTocPage:
                 name_width_cm=8.5,
             ),
             report_card=ReportCardData(
-                num_apps=5, total_info=12, fixed_to_date=30,
-                total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+                num_apps=5,
+                total_info=12,
+                fixed_to_date=30,
+                total_vulns=7,
+                new_vulns=3,
+                reopened=1,
+                sensitive=2,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -76,10 +82,13 @@ class TestRenderTocPage:
             assert isinstance(title, str), f"Title should be string: {title}"
             assert isinstance(anchor, str), f"Anchor should be string: {anchor}"
             assert len(anchor) > 0, f"Anchor should not be empty: {title}"
-            assert anchor.startswith("section-"), f"Anchor should start with 'section-': {anchor}"
+            assert anchor.startswith(
+                "section-"
+            ), f"Anchor should start with 'section-': {anchor}"
 
     def test_render_toc_adds_page_break(self, sample_model):
         """render_toc_page should add a PageBreak at the end."""
+        # Third-Party Libraries
         from reportlab.platypus import PageBreak
 
         gen.register_fonts(sample_model.asset_dir)
@@ -119,8 +128,13 @@ class TestRenderTocPage:
                     name_width_cm=8.5,
                 ),
                 report_card=ReportCardData(
-                    num_apps=1, total_info=0, fixed_to_date=0,
-                    total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+                    num_apps=1,
+                    total_info=0,
+                    fixed_to_date=0,
+                    total_vulns=0,
+                    new_vulns=0,
+                    reopened=0,
+                    sensitive=0,
                 ),
                 charts=ChartPaths(
                     severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -145,5 +159,6 @@ class TestRenderTocPage:
         attachments_idx = entry_names.index("Attachments")
 
         # Verify logical order
-        assert how_to_idx < methodology_idx < report_card_idx < attachments_idx, \
-            "TOC entries should be in logical reading order"
+        assert (
+            how_to_idx < methodology_idx < report_card_idx < attachments_idx
+        ), "TOC entries should be in logical reading order"

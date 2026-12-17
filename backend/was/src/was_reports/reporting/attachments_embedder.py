@@ -1,8 +1,10 @@
 """Embed files into WAS report PDFs using pikepdf."""
 
+# Standard Python Libraries
 import logging
 from pathlib import Path
 
+# Third-Party Libraries
 from was_reports.reporting.report_model import WasReportModel
 
 logger = logging.getLogger(__name__)
@@ -27,6 +29,7 @@ def embed_attachments_in_pdf(pdf_path: Path, model: WasReportModel) -> Path:
         ImportError: If pikepdf is not installed
     """
     try:
+        # Third-Party Libraries
         import pikepdf
     except ImportError:
         logger.warning("pikepdf not installed - skipping file embedding")
@@ -125,6 +128,7 @@ def get_embedded_attachments(pdf_path: Path) -> dict:
         FileNotFoundError: If PDF file is not found
     """
     try:
+        # Third-Party Libraries
         import pikepdf
     except ImportError:
         logger.warning("pikepdf not installed - cannot read attachments")
@@ -163,6 +167,7 @@ def extract_attachment_file(pdf_path: Path, filename: str, output_path: Path) ->
         ImportError: If pikepdf not installed
     """
     try:
+        # Third-Party Libraries
         import pikepdf
     except ImportError:
         raise ImportError("pikepdf is required for attachment extraction")
@@ -173,9 +178,7 @@ def extract_attachment_file(pdf_path: Path, filename: str, output_path: Path) ->
     try:
         with pikepdf.open(str(pdf_path)) as pdf:
             if not hasattr(pdf, "attachments") or filename not in pdf.attachments:
-                raise FileNotFoundError(
-                    f"Attachment '{filename}' not found in PDF"
-                )
+                raise FileNotFoundError(f"Attachment '{filename}' not found in PDF")
 
             # Extract file data - cast to bytes
             attached_file = pdf.attachments[filename]

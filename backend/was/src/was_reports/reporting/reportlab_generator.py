@@ -1,8 +1,10 @@
 """WAS report PDF generation using ReportLab."""
 
+# Standard Python Libraries
 import logging
 from pathlib import Path
 
+# Third-Party Libraries
 from reportlab.lib.colors import CMYKColor, HexColor
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.units import cm, inch
@@ -10,7 +12,6 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus.doctemplate import BaseDocTemplate, PageTemplate
 from reportlab.platypus.frames import Frame
-
 from was_reports.reporting import report_styles as styles
 
 logger = logging.getLogger(__name__)
@@ -102,16 +103,22 @@ class WasDocTemplate(BaseDocTemplate):
         cover_frame = Frame(
             styles.COVER_MARGIN_LEFT_IN * inch,
             styles.COVER_MARGIN_BOTTOM_IN * inch,
-            PAGE_WIDTH - (styles.COVER_MARGIN_LEFT_IN + styles.COVER_MARGIN_RIGHT_IN) * inch,
-            PAGE_HEIGHT - styles.COVER_MARGIN_TOP_CM * cm - styles.COVER_MARGIN_BOTTOM_IN * inch,
+            PAGE_WIDTH
+            - (styles.COVER_MARGIN_LEFT_IN + styles.COVER_MARGIN_RIGHT_IN) * inch,
+            PAGE_HEIGHT
+            - styles.COVER_MARGIN_TOP_CM * cm
+            - styles.COVER_MARGIN_BOTTOM_IN * inch,
             id="cover",
         )
 
         toc_frame = Frame(
             styles.TOC_MARGIN_LEFT_IN * inch,
             styles.TOC_MARGIN_BOTTOM_IN * inch,
-            PAGE_WIDTH - (styles.TOC_MARGIN_LEFT_IN + styles.TOC_MARGIN_RIGHT_IN) * inch,
-            PAGE_HEIGHT - styles.TOC_MARGIN_TOP_IN * inch - styles.TOC_MARGIN_BOTTOM_IN * inch,
+            PAGE_WIDTH
+            - (styles.TOC_MARGIN_LEFT_IN + styles.TOC_MARGIN_RIGHT_IN) * inch,
+            PAGE_HEIGHT
+            - styles.TOC_MARGIN_TOP_IN * inch
+            - styles.TOC_MARGIN_BOTTOM_IN * inch,
             id="toc",
         )
 
@@ -123,11 +130,15 @@ class WasDocTemplate(BaseDocTemplate):
             id="content",
         )
 
-        self.addPageTemplates([
-            PageTemplate(id="CoverPage", frames=cover_frame, onPage=_on_cover_page),
-            PageTemplate(id="TOCPage", frames=toc_frame, onPage=_on_toc_page),
-            PageTemplate(id="ContentPage", frames=content_frame, onPage=_on_content_page),
-        ])
+        self.addPageTemplates(
+            [
+                PageTemplate(id="CoverPage", frames=cover_frame, onPage=_on_cover_page),
+                PageTemplate(id="TOCPage", frames=toc_frame, onPage=_on_toc_page),
+                PageTemplate(
+                    id="ContentPage", frames=content_frame, onPage=_on_content_page
+                ),
+            ]
+        )
 
 
 def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
@@ -142,13 +153,16 @@ def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
     Returns:
         Path to generated PDF file
     """
+    # Third-Party Libraries
     from reportlab.platypus import Spacer
-    from was_reports.reporting import cover_renderer
-    from was_reports.reporting import toc_renderer
-    from was_reports.reporting import intro_renderer
-    from was_reports.reporting import methodology_renderer
-    from was_reports.reporting import reportcard_renderer
-    from was_reports.reporting import attachments_renderer
+    from was_reports.reporting import (
+        attachments_renderer,
+        cover_renderer,
+        intro_renderer,
+        methodology_renderer,
+        reportcard_renderer,
+        toc_renderer,
+    )
 
     # Register fonts
     register_fonts(asset_directory)

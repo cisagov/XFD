@@ -1,12 +1,13 @@
 """Edge case and stress tests for ReportLab-generated WAS reports."""
 
+# Standard Python Libraries
 import concurrent.futures
-import tempfile
 from datetime import date, timedelta
 from pathlib import Path
+import tempfile
 
+# Third-Party Libraries
 import pytest
-
 from was_reports.reporting import reportlab_generator
 from was_reports.reporting.report_model import (
     Attachment,
@@ -32,8 +33,13 @@ class TestBoundaryConditions:
                 name_width_cm=2.0,
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=1, fixed_to_date=1,
-                total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                num_apps=1,
+                total_info=1,
+                fixed_to_date=1,
+                total_vulns=1,
+                new_vulns=1,
+                reopened=1,
+                sensitive=1,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -70,8 +76,13 @@ class TestBoundaryConditions:
                 name_width_cm=18.0,
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=1, fixed_to_date=1,
-                total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                num_apps=1,
+                total_info=1,
+                fixed_to_date=1,
+                total_vulns=1,
+                new_vulns=1,
+                reopened=1,
+                sensitive=1,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -190,8 +201,13 @@ class TestBoundaryConditions:
                 name_width_cm=0.5,  # Very small width
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=1, fixed_to_date=1,
-                total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                num_apps=1,
+                total_info=1,
+                fixed_to_date=1,
+                total_vulns=1,
+                new_vulns=1,
+                reopened=1,
+                sensitive=1,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -230,8 +246,13 @@ class TestSpecialCharacters:
                 name_width_cm=12.0,
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=1, fixed_to_date=1,
-                total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                num_apps=1,
+                total_info=1,
+                fixed_to_date=1,
+                total_vulns=1,
+                new_vulns=1,
+                reopened=1,
+                sensitive=1,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -266,8 +287,13 @@ class TestSpecialCharacters:
                 name_width_cm=12.0,
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=1, fixed_to_date=1,
-                total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                num_apps=1,
+                total_info=1,
+                fixed_to_date=1,
+                total_vulns=1,
+                new_vulns=1,
+                reopened=1,
+                sensitive=1,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -311,8 +337,13 @@ class TestSpecialCharacters:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=1, fixed_to_date=1,
-                total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                num_apps=1,
+                total_info=1,
+                fixed_to_date=1,
+                total_vulns=1,
+                new_vulns=1,
+                reopened=1,
+                sensitive=1,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -356,8 +387,13 @@ class TestSpecialCharacters:
                     name_width_cm=6.0,
                 ),
                 report_card=ReportCardData(
-                    num_apps=1, total_info=1, fixed_to_date=1,
-                    total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                    num_apps=1,
+                    total_info=1,
+                    fixed_to_date=1,
+                    total_vulns=1,
+                    new_vulns=1,
+                    reopened=1,
+                    sensitive=1,
                 ),
                 charts=ChartPaths(
                     severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -406,8 +442,13 @@ class TestManyAttachments:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=1, fixed_to_date=1,
-                total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                num_apps=1,
+                total_info=1,
+                fixed_to_date=1,
+                total_vulns=1,
+                new_vulns=1,
+                reopened=1,
+                sensitive=1,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -448,8 +489,13 @@ class TestConcurrentGeneration:
                     name_width_cm=6.0,
                 ),
                 report_card=ReportCardData(
-                    num_apps=1, total_info=1, fixed_to_date=1,
-                    total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                    num_apps=1,
+                    total_info=1,
+                    fixed_to_date=1,
+                    total_vulns=1,
+                    new_vulns=1,
+                    reopened=1,
+                    sensitive=1,
                 ),
                 charts=ChartPaths(
                     severity_table=asset_dir / "assets" / "owasp_graph.png",
@@ -473,8 +519,7 @@ class TestConcurrentGeneration:
         # Generate 5 PDFs concurrently
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
             futures = [
-                executor.submit(generate_pdf, f"Organization {i}")
-                for i in range(5)
+                executor.submit(generate_pdf, f"Organization {i}") for i in range(5)
             ]
             paths = [f.result() for f in concurrent.futures.as_completed(futures)]
 
@@ -563,8 +608,13 @@ class TestAssetHandling:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=1, fixed_to_date=1,
-                total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                num_apps=1,
+                total_info=1,
+                fixed_to_date=1,
+                total_vulns=1,
+                new_vulns=1,
+                reopened=1,
+                sensitive=1,
             ),
             charts=ChartPaths(
                 severity_table=nonexistent_path,
@@ -601,8 +651,13 @@ class TestAssetHandling:
                 name_width_cm=6.0,
             ),
             report_card=ReportCardData(
-                num_apps=1, total_info=1, fixed_to_date=1,
-                total_vulns=1, new_vulns=1, reopened=1, sensitive=1,
+                num_apps=1,
+                total_info=1,
+                fixed_to_date=1,
+                total_vulns=1,
+                new_vulns=1,
+                reopened=1,
+                sensitive=1,
             ),
             charts=ChartPaths(
                 severity_table=asset_dir / "assets" / "owasp_graph.png",

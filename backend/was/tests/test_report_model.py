@@ -1,10 +1,11 @@
 """Tests for the WAS report data model."""
 
+# Standard Python Libraries
 import dataclasses
 from pathlib import Path
 
+# Third-Party Libraries
 import pytest
-
 from was_reports.reporting.report_model import (
     Attachment,
     ChartPaths,
@@ -27,7 +28,9 @@ class TestCoverPageData:
         assert cover.name_width_cm == 8.5
 
     def test_frozen(self):
-        cover = CoverPageData(org_name="Test", report_date="01 Jan 2026", name_width_cm=6.0)
+        cover = CoverPageData(
+            org_name="Test", report_date="01 Jan 2026", name_width_cm=6.0
+        )
         with pytest.raises(dataclasses.FrozenInstanceError):
             cover.org_name = "Changed"
 
@@ -53,16 +56,26 @@ class TestReportCardData:
 
     def test_frozen(self):
         rc = ReportCardData(
-            num_apps=5, total_info=12, fixed_to_date=30,
-            total_vulns=7, new_vulns=3, reopened=1, sensitive=2,
+            num_apps=5,
+            total_info=12,
+            fixed_to_date=30,
+            total_vulns=7,
+            new_vulns=3,
+            reopened=1,
+            sensitive=2,
         )
         with pytest.raises(dataclasses.FrozenInstanceError):
             rc.total_vulns = 99
 
     def test_zero_values(self):
         rc = ReportCardData(
-            num_apps=0, total_info=0, fixed_to_date=0,
-            total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+            num_apps=0,
+            total_info=0,
+            fixed_to_date=0,
+            total_vulns=0,
+            new_vulns=0,
+            reopened=0,
+            sensitive=0,
         )
         assert rc.total_vulns == 0
         assert rc.new_vulns == 0
@@ -104,10 +117,17 @@ class TestWasReportModel:
     @pytest.fixture()
     def sample_model(self):
         return WasReportModel(
-            cover=CoverPageData(org_name="Org", report_date="01 Jan 2026", name_width_cm=6.0),
+            cover=CoverPageData(
+                org_name="Org", report_date="01 Jan 2026", name_width_cm=6.0
+            ),
             report_card=ReportCardData(
-                num_apps=3, total_info=5, fixed_to_date=10,
-                total_vulns=2, new_vulns=1, reopened=0, sensitive=0,
+                num_apps=3,
+                total_info=5,
+                fixed_to_date=10,
+                total_vulns=2,
+                new_vulns=1,
+                reopened=0,
+                sensitive=0,
             ),
             charts=ChartPaths(
                 severity_table=Path("/tmp/sev.png"),
@@ -130,14 +150,23 @@ class TestWasReportModel:
 
     def test_with_attachments(self):
         att = Attachment(
-            title="FAQ", filename="FAQ.pdf",
-            file_path=Path("/tmp/FAQ.pdf"), description="FAQ document.",
+            title="FAQ",
+            filename="FAQ.pdf",
+            file_path=Path("/tmp/FAQ.pdf"),
+            description="FAQ document.",
         )
         model = WasReportModel(
-            cover=CoverPageData(org_name="Org", report_date="01 Jan 2026", name_width_cm=6.0),
+            cover=CoverPageData(
+                org_name="Org", report_date="01 Jan 2026", name_width_cm=6.0
+            ),
             report_card=ReportCardData(
-                num_apps=1, total_info=0, fixed_to_date=0,
-                total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+                num_apps=1,
+                total_info=0,
+                fixed_to_date=0,
+                total_vulns=0,
+                new_vulns=0,
+                reopened=0,
+                sensitive=0,
             ),
             charts=ChartPaths(
                 severity_table=Path("/tmp/sev.png"),
@@ -150,14 +179,23 @@ class TestWasReportModel:
 
     def test_with_detail_pdf(self):
         detail = Attachment(
-            title="Details PDF", filename="details.pdf",
-            file_path=Path("/tmp/details.pdf"), description="Detail report.",
+            title="Details PDF",
+            filename="details.pdf",
+            file_path=Path("/tmp/details.pdf"),
+            description="Detail report.",
         )
         model = WasReportModel(
-            cover=CoverPageData(org_name="Org", report_date="01 Jan 2026", name_width_cm=6.0),
+            cover=CoverPageData(
+                org_name="Org", report_date="01 Jan 2026", name_width_cm=6.0
+            ),
             report_card=ReportCardData(
-                num_apps=1, total_info=0, fixed_to_date=0,
-                total_vulns=0, new_vulns=0, reopened=0, sensitive=0,
+                num_apps=1,
+                total_info=0,
+                fixed_to_date=0,
+                total_vulns=0,
+                new_vulns=0,
+                reopened=0,
+                sensitive=0,
             ),
             charts=ChartPaths(
                 severity_table=Path("/tmp/sev.png"),

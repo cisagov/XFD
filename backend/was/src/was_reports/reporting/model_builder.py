@@ -1,9 +1,11 @@
 """Build WasReportModel from template_data for ReportLab rendering."""
 
+# Standard Python Libraries
 from datetime import date
 from pathlib import Path
 from typing import Mapping
 
+# Third-Party Libraries
 from was_reports.reporting.report_model import (
     Attachment,
     ChartPaths,
