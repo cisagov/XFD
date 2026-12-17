@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useHistory } from 'react-router-dom';
+import { useHistory, useParams } from 'react-router-dom';
 
 // Material-UI Components
 import Accordion from '@mui/material/Accordion';
@@ -141,10 +141,6 @@ const StyledPaper = styled(Paper)(({ theme }) => ({
   }
 }));
 
-interface Props {
-  domainId: string;
-}
-
 export const generateWebpageTree = (pages: Webpage[]) => {
   const tree: any = {};
   for (const page of pages) {
@@ -163,8 +159,8 @@ export const generateWebpageTree = (pages: Webpage[]) => {
   return tree;
 };
 
-export const DomainDetails: React.FC<Props> = (props) => {
-  const { domainId } = props;
+export const DomainDetails: React.FC = () => {
+  const { domainId } = useParams<{ domainId?: string }>();
   const { getDomain } = useDomainApi(false);
   const { user } = useAuthContext();
   const [domain, setDomain] = useState<Domain>();
@@ -172,8 +168,13 @@ export const DomainDetails: React.FC<Props> = (props) => {
   const history = useHistory();
 
   const fetchDomain = useCallback(async () => {
+    setDomain(undefined);
+    if (!domainId) {
+      logger.error('DomainDetails.fetchDomain: domainId is undefined');
+      history.replace(ROUTES.NOT_FOUND);
+      return;
+    }
     try {
-      setDomain(undefined);
       const result = await getDomain(domainId);
       setDomain(result);
     } catch (e) {
@@ -371,7 +372,14 @@ export const DomainDetails: React.FC<Props> = (props) => {
   };
 
   return (
-    <>
+    <Box
+      sx={{
+        width: '100%',
+        maxWidth: '1152px',
+        mx: 'auto',
+        p: 2
+      }}
+    >
       <Button
         onClick={() => history.goBack()}
         startIcon={<KeyboardBackspace />}
@@ -571,6 +579,6 @@ export const DomainDetails: React.FC<Props> = (props) => {
           )}
         </div>
       </StyledPaper>
-    </>
+    </Box>
   );
 };
