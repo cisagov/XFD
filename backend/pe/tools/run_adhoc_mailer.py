@@ -204,11 +204,6 @@ def main() -> int:
         "Defaults to $CROSSFEED_STAGE or $STAGE.",
     )
     parser.add_argument(
-        "--bucket",
-        default=os.environ.get("REPORTS_BUCKET_NAME") or "",
-        help="S3 bucket name. Defaults to $REPORTS_BUCKET_NAME.",
-    )
-    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print what would be uploaded and invoked without doing anything.",
@@ -222,12 +217,13 @@ def main() -> int:
 
     args = parser.parse_args()
 
+    bucket = os.environ.get("REPORTS_BUCKET_NAME") or ""
     attach_paths = [Path(p) for p in args.attach]
     errors = _preflight(args, attach_paths)
     if not args.stage:
         errors.append("--stage is required (or set $CROSSFEED_STAGE / $STAGE)")
-    if not args.bucket:
-        errors.append("--bucket is required (or set $REPORTS_BUCKET_NAME)")
+    if not bucket:
+        errors.append("REPORTS_BUCKET_NAME environment variable is not set")
     if errors:
         for e in errors:
             sys.stderr.write(f"ERROR: {e}\n")
@@ -257,13 +253,13 @@ def main() -> int:
     if args.dry_run:
         sys.stdout.write("=== DRY RUN ===\n")
         sys.stdout.write(f"\nJob ID:   {job_id}\n")
-        sys.stdout.write(f"Bucket:   {args.bucket}\n")
+        sys.stdout.write(f"Bucket:   {bucket}\n")
         sys.stdout.write(f"Function: {function_name}\n")
         sys.stdout.write("\nWould upload:\n")
-        sys.stdout.write(f"  s3://{args.bucket}/ad-hoc-mailer/{job_id}/manifest.json\n")
+        sys.stdout.write(f"  s3://{bucket}/ad-hoc-mailer/{job_id}/manifest.json\n")
         for p in attach_paths:
             sys.stdout.write(
-                f"  s3://{args.bucket}/ad-hoc-mailer/{job_id}/attachments/{p.name}\n"
+                f"  s3://{bucket}/ad-hoc-mailer/{job_id}/attachments/{p.name}\n"
             )
         sys.stdout.write("\nManifest contents:\n")
         sys.stdout.write(json.dumps({"subject": manifest["subject"]}, indent=2) + "\n")
@@ -284,7 +280,7 @@ def main() -> int:
     # Refuse to overwrite attachments already uploaded for this job — a
     # collision most likely means --job-id was reused by mistake.
     if attach_paths:
-        duplicates = _check_duplicate_attachments(s3, args.bucket, job_id, attach_paths)
+        duplicates = _check_duplicate_attachments(s3, bucket, job_id, attach_paths)
         if duplicates:
             sys.stderr.write(
                 "ERROR: The following attachments already exist in S3 for "
@@ -317,18 +313,18 @@ def main() -> int:
         return 0
 
     sys.stdout.write(
-        f"Uploading manifest → s3://{args.bucket}/ad-hoc-mailer/{job_id}/manifest.json\n"
+        f"Uploading manifest → s3://{bucket}/ad-hoc-mailer/{job_id}/manifest.json\n"
     )
-    _upload_manifest(s3, args.bucket, job_id, manifest)
+    _upload_manifest(s3, bucket, job_id, manifest)
 
     for path in attach_paths:
         key = f"ad-hoc-mailer/{job_id}/attachments/{path.name}"
-        sys.stdout.write(f"Uploading attachment → s3://{args.bucket}/{key}\n")
-        _upload_attachment(s3, args.bucket, job_id, path)
+        sys.stdout.write(f"Uploading attachment → s3://{bucket}/{key}\n")
+        _upload_attachment(s3, bucket, job_id, path)
 
     # Verify S3 state before invoking — show what the Lambda will actually find,
     # including any files that were already in S3 before this run.
-    s3_attachments = _list_job_s3_contents(s3, args.bucket, job_id)
+    s3_attachments = _list_job_s3_contents(s3, bucket, job_id)
     sys.stdout.write(f"\nS3 contents for job '{job_id}':\n")
     sys.stdout.write(f"  Subject:  {args.subject}\n")
     if s3_attachments:

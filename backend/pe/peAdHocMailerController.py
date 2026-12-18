@@ -20,6 +20,7 @@ Event payload:
 """
 
 # Standard Python Libraries
+import hashlib
 import json
 import logging
 import os
@@ -71,6 +72,14 @@ def start_fargate_ad_hoc_task(
     if test_emails:
         environment.append({"name": "AD_HOC_TEST_EMAILS", "value": test_emails})
 
+    # Prevents duplicate task launches within 10 minutes for the same job.
+    # Distinct test_emails produce a distinct token, so test runs with
+    # different target addresses never block each other. Dry-run invocations
+    # never reach this function.
+    dedup_token = hashlib.md5(  # nosec B324 — not used for security
+        f"{job_id}:{orgs_arg}:{test_emails}".encode(), usedforsecurity=False
+    ).hexdigest()
+
     LOGGER.info("Starting Fargate ad-hoc mailer task job=%s orgs=%s", job_id, orgs_arg)
     response = ecs_client.run_task(
         cluster=cluster,
@@ -85,6 +94,7 @@ def start_fargate_ad_hoc_task(
         platformVersion="1.4.0",
         launchType="FARGATE",
         count=1,
+        clientToken=dedup_token,
         overrides={
             "containerOverrides": [
                 {

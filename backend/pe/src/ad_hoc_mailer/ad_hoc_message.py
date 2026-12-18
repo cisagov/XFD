@@ -1,7 +1,6 @@
 """AdHocMessage — a customizable email with arbitrary file attachments."""
 
 # Standard Python Libraries
-from email import encoders
 from email.mime.application import MIMEApplication
 import mimetypes
 import os.path
@@ -49,9 +48,8 @@ class AdHocMessage(Message):
         _, sub_type = mime_type.split("/", 1)
 
         with open(file_path, "rb") as fh:
+            # MIMEApplication applies base64 encoding automatically.
             part = MIMEApplication(fh.read(), sub_type)
-
-        encoders.encode_base64(part)
         _, filename = os.path.split(file_path)
         part.add_header("Content-Disposition", "attachment", filename=filename)
         self.attach(part)

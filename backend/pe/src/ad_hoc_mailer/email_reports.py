@@ -105,22 +105,20 @@ def _download_manifest(
 def _download_attachments(
     s3_client, s3_bucket: str, job_id: str, tmp_dir: str
 ) -> List[str]:
+    """Download all attachments for the job; raises ClientError on failure."""
     prefix = f"{_S3_PREFIX}/{job_id}/attachments/"
     local_paths: List[str] = []
-    try:
-        paginator = s3_client.get_paginator("list_objects_v2")
-        for page in paginator.paginate(Bucket=s3_bucket, Prefix=prefix):
-            for obj in page.get("Contents", []):
-                key = obj["Key"]
-                filename = os.path.basename(key)
-                if not filename:
-                    continue
-                local_path = os.path.join(tmp_dir, filename)
-                s3_client.download_file(s3_bucket, key, local_path)
-                LOGGER.info("Downloaded attachment: %s", filename)
-                local_paths.append(local_path)
-    except ClientError:
-        LOGGER.error("Error listing/downloading attachments", exc_info=True)
+    paginator = s3_client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=s3_bucket, Prefix=prefix):
+        for obj in page.get("Contents", []):
+            key = obj["Key"]
+            filename = os.path.basename(key)
+            if not filename:
+                continue
+            local_path = os.path.join(tmp_dir, filename)
+            s3_client.download_file(s3_bucket, key, local_path)
+            LOGGER.info("Downloaded attachment: %s", filename)
+            local_paths.append(local_path)
     return local_paths
 
 
@@ -161,7 +159,15 @@ def send_ad_hoc_emails(
                 conn.close()
             return None, True
 
-        attachment_paths = _download_attachments(s3_client, s3_bucket, job_id, tmp_dir)
+        try:
+            attachment_paths = _download_attachments(
+                s3_client, s3_bucket, job_id, tmp_dir
+            )
+        except ClientError:
+            LOGGER.error("Failed to retrieve attachments; aborting", exc_info=True)
+            if conn is not None:
+                conn.close()
+            return None, True
 
         for org in orgs:
             cyhy_id = org.get("cyhy_db_name")
