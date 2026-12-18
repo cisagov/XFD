@@ -1460,3 +1460,9 @@ variable "rds_query_client_memory" {
   type        = number
   default     = 1024
 }
+
+variable "bedrock_group_members" {
+  description = "IAM usernames to grant Bedrock inference access. Members must be managed via Terraform; members not listed will be removed on apply."
+  type        = list(string)
+  default     = []
+}
