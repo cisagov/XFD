@@ -136,3 +136,17 @@ output "techops_reports_reader_kms_key_policy_statement_json" {
     Condition = local.techops_reports_kms_conditions
   }) : null
 }
+
+# ============================================================================
+# Bedrock IAM Outputs (CRASM-4797)
+# ============================================================================
+
+output "bedrock_iam_group_name" {
+  description = "Name of the Bedrock solutions developers IAM group"
+  value       = var.is_dmz ? aws_iam_group.bedrock_solutions_developers[0].name : null
+}
+
+output "bedrock_iam_policy_arn" {
+  description = "ARN of the Bedrock inference policy"
+  value       = var.is_dmz ? aws_iam_policy.bedrock_inference[0].arn : null
+}
