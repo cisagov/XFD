@@ -46,12 +46,6 @@ resource "aws_iam_policy" "bedrock_inference" {
 resource "aws_iam_group" "bedrock_solutions_developers" {
   count = var.is_dmz ? 1 : 0
   name  = "crossfeed-${var.stage}-bedrock-solutions-developers"
-
-  tags = {
-    Project = "crossfeed"
-    Service = "bedrock"
-    DMZ     = "true"
-  }
 }
 
 # ============================================================================
@@ -59,9 +53,9 @@ resource "aws_iam_group" "bedrock_solutions_developers" {
 # ============================================================================
 
 resource "aws_iam_group_policy_attachment" "bedrock_inference" {
-  count              = var.is_dmz ? 1 : 0
-  group              = aws_iam_group.bedrock_solutions_developers[0].name
-  policy_arn         = aws_iam_policy.bedrock_inference[0].arn
+  count      = var.is_dmz ? 1 : 0
+  group      = aws_iam_group.bedrock_solutions_developers[0].name
+  policy_arn = aws_iam_policy.bedrock_inference[0].arn
   depends_on = [
     aws_iam_policy.bedrock_inference,
     aws_iam_group.bedrock_solutions_developers
@@ -77,10 +71,10 @@ resource "aws_iam_group_policy_attachment" "bedrock_inference" {
 # ============================================================================
 
 resource "aws_iam_group_membership" "bedrock_solutions_developers" {
-  count            = var.is_dmz ? 1 : 0
-  name             = "bedrock-group-membership"
-  group            = aws_iam_group.bedrock_solutions_developers[0].name
-  users            = var.bedrock_group_members
+  count = var.is_dmz ? 1 : 0
+  name  = "bedrock-group-membership"
+  group = aws_iam_group.bedrock_solutions_developers[0].name
+  users = var.bedrock_group_members
   depends_on = [
     aws_iam_group.bedrock_solutions_developers
   ]
