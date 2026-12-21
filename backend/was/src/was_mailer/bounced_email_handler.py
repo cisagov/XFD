@@ -3,14 +3,14 @@
 # Standard Python Libraries
 import argparse
 import csv
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from email.message import EmailMessage
 import io
 import json
 import logging
 import os
 import sys
-from typing import Dict, List, Optional
+from typing import List, Optional
 import uuid
 
 # Third-Party Libraries
@@ -109,7 +109,7 @@ def build_bounced_email_message(
     bounce_message = EmailMessage()
     bounce_message["From"] = source_email
     bounce_message["To"] = ", ".join(recipients)
-    bounce_message["Subject"] = "Daily Bounce Report – {}".format(target_date)
+    bounce_message["Subject"] = "Daily Bounce Report - {}".format(target_date)
     bounce_message.set_content(
         "Daily Bounce Report for {}\n\n{}".format(target_date, csv_data)
     )
@@ -131,15 +131,25 @@ def _handle_aggregator(
     override_recipients: Optional[List[str]] = None,
     dry_run: bool = False,
     ses_client=None,
-) -> Optional[Dict[str, str]]:
+    target_date: Optional[str] = None,
+) -> Optional[str]:
     """
     Triggered by a scheduled event.
 
-    Pull yesterday's bounces, build CSV, and email it via SES.
+    Pull bounces for ``target_date`` (YYYY-MM-DD).  If ``None``, defaults to yesterday.
+    Then build CSV and email it via SES.
     """
-    # 1. Get bounce data from database.
-    target_date = (datetime.utcnow() - timedelta(days=1)).strftime("%Y-%m-%d")
+    # 1. Resolve the date string
+    if target_date is None:
+        target_date = (datetime.utcnow() - timedelta(days=1)).strftime("%Y-%m-%d")
+    else:
+        try:
+            datetime.strptime(target_date, "%Y-%m-%d")
+        except ValueError:
+            LOGGER.error("Invalid date format: %s", target_date)
+            raise ValueError("Date must be YYYY-MM-DD")
 
+    # 1. Get bounce data from database.
     conn = _connect()
     try:
         SELECT_QUERY = (
@@ -158,7 +168,7 @@ def _handle_aggregator(
 
     if not rows:
         LOGGER.info("No bounces for %s", target_date)
-        return {"status": "no_bounces"}
+        return None
 
     # 2. Build CSV in memory
     buf = io.StringIO()
@@ -174,11 +184,11 @@ def _handle_aggregator(
         analyst_emails = list_active_assignee_emails_from_db()
     except Exception as e:
         LOGGER.error("Error fetching assignees: %s", str(e))
-        return {"status": "error", "message": "Failed to fetch assignees"}
+        return None
 
     if not analyst_emails:
         LOGGER.warning("No active assignee email addresses found")
-        return {"status": "no_recipients"}
+        return None
 
     # 4. Validate and normalize the recipient list
     recipients = approved_analyst_recipients(
@@ -209,7 +219,7 @@ def _handle_aggregator(
 # ----------------------------------------------------------------------
 def lambda_handler(event, context):
     """
-    Dispatches to the appropriate sub‑handler based on event shape.
+    Dispatches to the appropriate sub handler based on event shape.
 
     - SNS → SES Bounce notification -> _handle_bounce
     - Scheduled Event (e.g., CloudWatch rule) -> _handle_aggregator
@@ -217,7 +227,7 @@ def lambda_handler(event, context):
     # Detect Scheduled Event (no Records key)
 
     if "Records" not in event:
-        return _handle_aggregator(event)
+        return _handle_aggregator(source_email=os.getenv("WAS_EMAIL_SOURCE"))
 
     # Otherwise treat as SNS bounce notification
     return _handle_bounce(event)
@@ -244,7 +254,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--date",
-        type=date.fromisoformat,
+        type=str,
         help="Specific date to process (YYYY-MM-DD format)",
     )
     return parser.parse_args(argv)
@@ -266,6 +276,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             source_email=args.source_email,
             override_recipients=args.test_recipients,
             dry_run=args.dry_run,
+            target_date=args.date,
         )
         LOGGER.info("Bounce processing completed: %s", result)
         return 0
