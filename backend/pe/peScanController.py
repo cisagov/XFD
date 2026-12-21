@@ -432,28 +432,44 @@ def start_fargate_tasks(
         if scan_name == "db_backup":
             # db_backup needs extra storage for backup files
             overrides["ephemeralStorage"] = {"sizeInGiB": 50}
-        response = ecs_client.run_task(
-            cluster=cluster,
-            taskDefinition=task_definition,
-            networkConfiguration={
-                "awsvpcConfiguration": {
-                    "assignPublicIp": "ENABLED",
-                    "securityGroups": [security_group],
-                    "subnets": [subnet],
-                }
-            },
-            platformVersion="1.4.0",
-            launchType="FARGATE",
-            count=count,
-            overrides=overrides,
-        )
-        failures = response.get("failures", [])
-        if failures:
-            raise RuntimeError(
-                "Failed to start tasks for {}: {}".format(scan_name, failures)
-            )
 
-        task_count = len(response.get("tasks", []))
+        # AWS Fargate RunTask API allows a maximum of 10 tasks per call.
+        # Chunk the request into batches of at most 10 to support higher counts.
+        MAX_TASKS_PER_CALL = 10
+        remaining = count
+        task_count = 0
+        while remaining > 0:
+            batch = min(remaining, MAX_TASKS_PER_CALL)
+            LOGGER.info(
+                "Starting batch of %d Fargate task(s) for %s (%d/%d total)",
+                batch,
+                scan_name,
+                task_count + batch,
+                count,
+            )
+            response = ecs_client.run_task(
+                cluster=cluster,
+                taskDefinition=task_definition,
+                networkConfiguration={
+                    "awsvpcConfiguration": {
+                        "assignPublicIp": "ENABLED",
+                        "securityGroups": [security_group],
+                        "subnets": [subnet],
+                    }
+                },
+                platformVersion="1.4.0",
+                launchType="FARGATE",
+                count=batch,
+                overrides=overrides,
+            )
+            failures = response.get("failures", [])
+            if failures:
+                raise RuntimeError(
+                    "Failed to start tasks for {}: {}".format(scan_name, failures)
+                )
+            task_count += len(response.get("tasks", []))
+            remaining -= batch
+
         started[scan_name] = task_count
         LOGGER.info("Started %d task(s) for %s", task_count, scan_name)
 
