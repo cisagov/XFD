@@ -503,7 +503,6 @@ def query_shodan_ips(org_uid: str, tokens: dict = Depends(verify_api_key)):
         origin_cidr__isnull=False,
         shodan_results=True,
         current=True,
-        from_cidr="true",
     ).values_list("ip", flat=True)
     ips = list(ips_from_cidrs)
     return ips
