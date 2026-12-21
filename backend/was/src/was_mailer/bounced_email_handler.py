@@ -40,7 +40,7 @@ def _connect():
 # ----------------------------------------------------------------------
 # Bounce collector
 # ----------------------------------------------------------------------
-def _handle_bounce(event):
+def handle_bounce(event):
     """
     Parse the SNS bounce notification and persist each bounced recipient.
 
@@ -126,7 +126,7 @@ def build_bounced_email_message(
 # ----------------------------------------------------------------------
 # Bounce aggregator
 # ----------------------------------------------------------------------
-def _handle_aggregator(
+def handle_aggregator(
     source_email: str,
     override_recipients: Optional[List[str]] = None,
     dry_run: bool = False,
@@ -227,10 +227,10 @@ def lambda_handler(event, context):
     # Detect Scheduled Event (no Records key)
 
     if "Records" not in event:
-        return _handle_aggregator(source_email=os.getenv("WAS_EMAIL_SOURCE"))
+        return handle_aggregator(source_email=os.getenv("WAS_EMAIL_SOURCE"))
 
     # Otherwise treat as SNS bounce notification
-    return _handle_bounce(event)
+    return handle_bounce(event)
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -272,7 +272,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         # Process bounces
-        result = _handle_aggregator(
+        result = handle_aggregator(
             source_email=args.source_email,
             override_recipients=args.test_recipients,
             dry_run=args.dry_run,
