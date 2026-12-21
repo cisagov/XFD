@@ -322,3 +322,17 @@ CREATE TABLE was_test_replay_items (
         OR (action <> 'targets_removed' AND template_override IS NULL)
     )
 );
+-- ------------------------------------------------------------------
+-- Bounce Records Table
+-- Holds store of bounced WAS Report Emails held in AWS SNS
+-- Data can then be queried to generate CSVs and sent to approved recepients.
+-- ------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS was_bounce_records (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    bounce_id       TEXT NOT NULL,
+    bounce_date     DATE NOT NULL,
+    email_address   TEXT NOT NULL,
+    timestamp       TIMESTAMPTZ NOT NULL,
+    bounce_type     TEXT NOT NULL,
+    smtp_error      TEXT
+);
