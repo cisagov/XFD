@@ -101,6 +101,62 @@ class OrganizationQueryTests(unittest.TestCase):
         )
         self.assertEqual(result[0]["root_domain_uid"], str(root_uid))
 
+    @patch("dataAPI.views.VwOrgsContactInfo")
+    def test_org_contacts_query_returns_contact_rows(self, contacts_mock):
+        """Return mailer contact rows for the requested CyHy organization."""
+        contacts_mock.objects.filter.return_value.values.return_value = [
+            {
+                "email": "distro@example.gov",
+                "contact_type": "DISTRO",
+            },
+            {
+                "email": "technical@example.gov",
+                "contact_type": "TECHNICAL",
+            },
+        ]
+
+        result = views.org_contacts_by_cyhy_db_name(
+            schemas.OrgContactsByCyhyDbNameInput(cyhy_db_name="DHS"),
+            tokens="test-key",
+        )
+
+        contacts_mock.objects.filter.assert_called_once_with(
+            cyhy_db_name="DHS",
+            email__isnull=False,
+            contact_type__in=["DISTRO", "TECHNICAL"],
+        )
+        contacts_mock.objects.filter.return_value.values.assert_called_once_with(
+            "email",
+            "contact_type",
+        )
+        self.assertEqual(
+            result,
+            [
+                {
+                    "email": "distro@example.gov",
+                    "contact_type": "DISTRO",
+                },
+                {
+                    "email": "technical@example.gov",
+                    "contact_type": "TECHNICAL",
+                },
+            ],
+        )
+
+    @patch("dataAPI.views.VwOrgsContactInfo")
+    def test_org_contacts_query_returns_empty_list_when_no_contacts_exist(
+        self, contacts_mock
+    ):
+        """Return an empty list when the organization has no mailer contacts."""
+        contacts_mock.objects.filter.return_value.values.return_value = []
+
+        result = views.org_contacts_by_cyhy_db_name(
+            schemas.OrgContactsByCyhyDbNameInput(cyhy_db_name="NO-CONTACTS"),
+            tokens="test-key",
+        )
+
+        self.assertEqual(result, [])
+
 
 class SubdomainPersistenceTests(unittest.TestCase):
     """Verify subdomain insert and update query branches."""
