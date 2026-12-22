@@ -50,6 +50,9 @@ class TestReplayCommandTests(unittest.TestCase):
     )
     def test_invalid_credentials_stop_replay(self, approved, candidates, execute):
         """Stop before the next selected report and tell the analyst why."""
+        alert = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.send_credential_alert")
+        )
         candidates.return_value = [self.manual, self.pdf]
         with redirect_stderr(StringIO()) as errors:
             result = test_replay.main(
@@ -68,6 +71,12 @@ class TestReplayCommandTests(unittest.TestCase):
                 ]
             )
         self.assertEqual(result, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        alert.assert_called_once_with(
+            batch_id=None,
+            override_recipients="analyst@example.gov",
+            source_email="sender@example.gov",
+            replay_id=self.arguments.replay_id,
+        )
         self.assertIn("INVALID_CREDENTIALS", errors.getvalue())
         execute.assert_called_once()
         self.assertEqual(execute.call_args.args[0], self.manual)

@@ -214,7 +214,10 @@ blocker.
   code to stderr, explains that the password is likely expired or incorrect,
   and exits with code `77`. Private response details stay out of the message
   and logs. Check `WAS_QUALYS_USERNAME` and `WAS_QUALYS_PASSWORD` before
-  attempting another Qualys API task.
+  attempting another Qualys API task. The command also attempts a dedicated
+  [analyst alert](operator-setup-and-commands.md#qualys-credential-alerts)
+  independently of the batch summaries. Alert failures preserve exit code
+  `77` and never trigger another Qualys request.
 - If `INVALID_CREDENTIALS` is received during create-timeout reconciliation,
   WAS retains the uncertain creation outcome. Reconcile the report before
   retrying because the original creation request may have succeeded.

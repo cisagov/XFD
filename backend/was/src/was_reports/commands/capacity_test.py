@@ -24,6 +24,8 @@ from was_reports.data.report_runs import list_report_runs_ready_for_email_from_d
 from was_reports.qualys.qualys_client import (
     QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
     QualysInvalidCredentialsError,
+    configure_credential_alert,
+    notify_credential_failure,
     preserve_credential_failure,
     qualys_command,
 )
@@ -575,6 +577,9 @@ def execute_trial(arguments, recipients, output_directory):
 
     continuing = arguments.continuation_manifest is not None
     run_mode = getattr(arguments, "run_mode", "capacity")
+    configure_credential_alert(
+        batch_id=arguments.run_id, override_recipients=recipients
+    )
     recipient_arguments = ["--test-recipients", recipients] if recipients else []
     days_back = (
         "all" if continuing or arguments.days_back is None else str(arguments.days_back)
@@ -906,6 +911,9 @@ def execute_trial(arguments, recipients, output_directory):
                 arguments.worker_backend,
                 concurrent=credentials_rejected,
             )
+            if credentials_rejected:
+                # Alert even when outstanding claims prevent the final summary.
+                notify_credential_failure()
             if cleanup_errors:
                 result["worker_cleanup_errors"] = cleanup_errors
                 workflow_clean = False

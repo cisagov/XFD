@@ -36,7 +36,9 @@ from was_reports.data.report_runs import (
 )
 from was_reports.qualys.qualys_client import (
     QualysInvalidCredentialsError,
+    configure_credential_alert,
     create_qualys_client,
+    notify_credential_failure,
     preserve_credential_failure,
     qualys_command,
 )
@@ -296,7 +298,7 @@ def validate_application_request(
     arguments: argparse.Namespace,
     inspections: list[QualysInspection],
 ) -> None:
-    """Require exact confirmations before any database or external mutation."""
+    """Require per-run approval for replacements based on live inspection."""
     missing_ids = {
         inspection.report_run.id
         for inspection in inspections
@@ -312,6 +314,10 @@ def validate_application_request(
                 ",".join(str(identifier) for identifier in sorted(unapproved_missing))
             )
         )
+
+
+def _validate_recovery_confirmations(arguments: argparse.Namespace) -> None:
+    """Require delivery and replacement consent before inspection can trigger mail."""
     if not arguments.apply:
         return
     if arguments.confirm != RECOVERY_CONFIRMATION:
@@ -320,7 +326,10 @@ def validate_application_request(
         raise ValueError(
             "Applied recovery requires customer delivery and the final summary."
         )
-    if requested_ids and arguments.replacement_confirm != REPLACEMENT_CONFIRMATION:
+    if (
+        arguments.replace_missing_report_runs
+        and arguments.replacement_confirm != REPLACEMENT_CONFIRMATION
+    ):
         raise ValueError(
             "Missing-report replacement requires --replacement-confirm {}.".format(
                 REPLACEMENT_CONFIRMATION
@@ -498,12 +507,18 @@ def main(raw_arguments: Sequence[str] | None = None) -> int:
     """Preview interrupted state or perform explicitly confirmed recovery."""
     configure_logging()
     arguments = parse_args(raw_arguments)
+    _validate_recovery_confirmations(arguments)
     batch_id = str(arguments.batch_id)
     workload = load_workload(arguments.output_root, batch_id)
     override_recipients = recovery_recipients(
         workload,
         arguments.test_recipients,
         applying=arguments.apply,
+    )
+    configure_credential_alert(
+        enabled=arguments.apply,
+        batch_id=batch_id,
+        override_recipients=override_recipients,
     )
     print(
         "Recovery delivery mode: {}.".format(workload.delivery_mode or "legacy-unknown")
@@ -548,6 +563,7 @@ def main(raw_arguments: Sequence[str] | None = None) -> int:
             # A failed last claim leaves no running row for another preview.
             # Stop generation and check for outstanding work under the lock.
             credential_error = error
+            notify_credential_failure()
 
         with preserve_credential_failure(credential_error):
             remaining_active = active_operation_count(coordinator_connection)

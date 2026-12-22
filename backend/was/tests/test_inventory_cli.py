@@ -27,6 +27,9 @@ class InventoryCliTests(unittest.TestCase):
         self, create_client, post
     ) -> None:
         """Exercise the actual connector and CLI with an offline HTTP rejection."""
+        alert = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.send_credential_alert")
+        )
         response = requests.Response()
         response.status_code = 401
         response._content = (
@@ -41,6 +44,9 @@ class InventoryCliTests(unittest.TestCase):
         with redirect_stderr(output), redirect_stdout(output):
             result = inventory_cli.main([])
         post.assert_called_once()
+        alert.assert_called_once_with(
+            batch_id=None, override_recipients=None, source_email=None, replay_id=None
+        )
         self.assertEqual(result, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
         message = output.getvalue()
         self.assertIn("INVALID_CREDENTIALS", message)

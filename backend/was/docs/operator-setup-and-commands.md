@@ -312,6 +312,35 @@ verification. For a failed run with a missing Qualys ID, see the
 Preserve and escalate other uncertain Qualys, S3, analyst,
 standalone, or active database state before any replacement work.
 
+### Qualys credential alerts
+
+When Qualys returns `INVALID_CREDENTIALS`, WAS exits with code `77` and
+attempts a separate plain-text email with the subject
+`WAS alert - Qualys returned INVALID_CREDENTIALS`. Check the configured API
+username and password before retrying. A password may be expired or
+incorrect. The alert contains no report, customer data or API response body.
+
+Configure the SES sender (`WAS_EMAIL_SOURCE`) and enable email on the
+intended `was_assignees` rows. Analyst eligibility depends on `email_enabled`,
+independently of assignment activity. An approved test-recipient override
+restricts the alert to those analysts. Missing or invalid recipients never
+fall back to a customer address. Explicit previews, preflights, email dry
+runs and archive-only standalone and on-demand requests remain email-free.
+
+For coordinated batches, the coordinator stops workers and attempts the alert
+before finalization, even if outstanding claims prevent the final summary.
+Each batch or test replay has its own alert claim. Recovery of the same batch
+cannot resend a claimed alert. Commands without a batch or replay ID attempt
+one alert per invocation. Check the retained console if no alert arrives.
+
+After the [schema update](daily_report_tracker_schema.md#qualys-credential-alert-deployment),
+inspect `credential_alert_status` and `credential_alert_message_id` on the
+corresponding `was_batch_runs` or `was_test_replay_batches` row. A `pending`
+alert has no claim. A `sent` alert has an SES acceptance ID. Confirm delivery
+separately if needed. Investigate `sending` or `held` against SES records
+before considering any manual action. WAS does not automatically retry an
+uncertain alert.
+
 ### Recover a reboot-interrupted production batch
 
 Use this workflow when a host interruption or a Qualys credential rejection

@@ -323,6 +323,19 @@ class BatchRunnerTests(unittest.TestCase):
 
     def test_recent_worker_signals_invalid_credentials(self) -> None:
         """Fail the active claim and signal the coordinator without emailing."""
+        alert = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.send_credential_alert")
+        )
+        self.enterContext(
+            patch.dict(
+                "os.environ",
+                {"WAS_LOG_ROLE": "worker", "WAS_ANALYST_BATCH_ID": "shared-batch"},
+            )
+        )
+        self.enterContext(patch("was_reports.reporting.analyst_summaries.start_batch"))
+        self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.record_report_attempt")
+        )
         candidates = [
             TrackerReportCandidate(number, tag, date(2026, 9, 1), 123, 3)
             for number, tag in enumerate(("TAG1", "TAG2"), start=1)
@@ -362,6 +375,7 @@ class BatchRunnerTests(unittest.TestCase):
                 ]
             )
         self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        alert.assert_not_called()
         self.assertIn("INVALID_CREDENTIALS", stderr.getvalue())
         claim.assert_called_once()
         fail.assert_called_once_with(

@@ -11,6 +11,7 @@ from typing import List, Optional
 # Third-Party Libraries
 # First-Party Libraries
 from was_reports.qualys.qualys_client import (
+    configure_credential_alert,
     create_qualys_client,
     preserve_credential_failure,
     qualys_command,
@@ -135,6 +136,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Run the WAS update tracker CLI."""
     configure_logging()
     args = parse_args(argv)
+    configure_credential_alert(
+        enabled=not args.preflight_only,
+        batch_id=os.environ.get("WAS_ANALYST_BATCH_ID"),
+    )
     stakeholder_tag = args.tag.strip() if args.tag else None
     if args.tag and not stakeholder_tag:
         raise ValueError("Stakeholder tag must not be empty.")

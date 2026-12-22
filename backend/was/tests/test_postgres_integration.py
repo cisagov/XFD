@@ -32,6 +32,7 @@ from was_reports.qualys.qualys_client import (
     QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
     QualysInvalidCredentialsError,
 )
+from was_reports.reporting import analyst_summaries
 from was_reports.tracker import tracker_import, update_service
 from was_reports.tracker.models import TrackerItem
 from was_reports.utils import database
@@ -607,8 +608,124 @@ class PostgresIntegrationTests(unittest.TestCase):
             writer_connection.close()
             recovery_connection.close()
 
+    def credential_alert_sender(self) -> Mock:
+        """Keep real batch claims in the test schema and replace analyst lookup and SES."""
+        self.enterContext(
+            patch.object(analyst_summaries, "connect", side_effect=self.connect)
+        )
+        self.enterContext(
+            patch.object(
+                analyst_summaries, "_recipients", return_value=["analyst@example.gov"]
+            )
+        )
+        self.enterContext(patch.object(analyst_summaries, "create_ses_client"))
+        return self.enterContext(patch("was_mailer.email_reports.send_message"))
+
+    def credential_alert_state(self, batch_id: str) -> tuple:
+        """Read the committed alert and summary claims from an independent session."""
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT credential_alert_status, credential_alert_message_id, "
+                "tracker_summary_status, final_summary_status "
+                "FROM was_batch_runs WHERE batch_id=%s",
+                (batch_id,),
+            )
+            return cursor.fetchone()
+
+    def test_concurrent_credential_alerts_claim_once_per_batch(self) -> None:
+        """Allow one SES request per batch without consuming either summary claim."""
+        send = self.credential_alert_sender()
+        send.side_effect = ["first-message", "second-message"]
+        first_batch = str(uuid4())
+        second_batch = str(uuid4())
+        for batch_id in (first_batch, second_batch):
+            analyst_summaries.start_batch(
+                batch_id, worker_count=2, run_mode="production"
+            )
+        barrier = Barrier(2)
+
+        def alert() -> bool:
+            """Race independent connections against the same pending batch alert."""
+            barrier.wait(timeout=5)
+            return analyst_summaries.send_credential_alert(
+                batch_id=first_batch, source_email="source@example.gov"
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            attempts = [executor.submit(alert) for unused in range(2)]
+            self.assertCountEqual(
+                [attempt.result() for attempt in attempts], [True, False]
+            )
+        send.assert_called_once()
+        self.assertEqual(
+            self.credential_alert_state(first_batch),
+            ("sent", "first-message", "pending", "pending"),
+        )
+        self.assertTrue(
+            analyst_summaries.send_credential_alert(
+                batch_id=second_batch, source_email="source@example.gov"
+            )
+        )
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(
+            self.credential_alert_state(second_batch),
+            ("sent", "second-message", "pending", "pending"),
+        )
+
+    def test_repeated_replay_uses_one_credential_alert(self) -> None:
+        """A replay ID retains its alert claim across separate invocations."""
+        send = self.credential_alert_sender()
+        send.return_value = "replay-message"
+        replay_id = str(uuid4())
+        recipient = "analyst@example.gov"
+        with self.connection, self.connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO was_test_replay_batches (replay_id, recipient) VALUES (%s, %s)",
+                (replay_id, recipient),
+            )
+        for expected in (True, False):
+            self.assertEqual(
+                analyst_summaries.send_credential_alert(
+                    replay_id=replay_id,
+                    source_email="source@example.gov",
+                    override_recipients=recipient,
+                ),
+                expected,
+            )
+        send.assert_called_once()
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT credential_alert_status, credential_alert_message_id "
+                "FROM was_test_replay_batches WHERE replay_id=%s",
+                (replay_id,),
+            )
+            self.assertEqual(cursor.fetchone(), ("sent", "replay-message"))
+
+    def test_uncertain_credential_alert_is_held_without_retry(self) -> None:
+        """Prevent a later invocation from resending after an ambiguous SES failure."""
+        send = self.credential_alert_sender()
+        send.side_effect = ReadTimeout("private transport detail")
+        batch_id = str(uuid4())
+        analyst_summaries.start_batch(batch_id, worker_count=1, run_mode="production")
+        with self.assertRaises(RuntimeError) as caught:
+            analyst_summaries.send_credential_alert(
+                batch_id=batch_id, source_email="source@example.gov"
+            )
+        self.assertNotIn("private transport detail", str(caught.exception))
+        self.assertFalse(
+            analyst_summaries.send_credential_alert(
+                batch_id=batch_id, source_email="source@example.gov"
+            )
+        )
+        send.assert_called_once()
+        self.assertEqual(
+            self.credential_alert_state(batch_id),
+            ("held", None, "pending", "pending"),
+        )
+
     def test_resume_rejection_preserves_unstarted_runs(self) -> None:
         """Keep both direct and reconciled retries eligible after an earlier rejection."""
+        self.enterContext(patch.object(analyst_summaries, "send_credential_alert"))
         run_ids = []
         for tag in ("TEST_FIRST", "TEST_DIRECT", "TEST_RECONCILED"):
             tracker_id = self.tracker_row(tag, tag=tag)
@@ -683,6 +800,7 @@ class PostgresIntegrationTests(unittest.TestCase):
 
     def test_interrupted_recovery_rejection_finalizes_only_last_claim(self) -> None:
         """Keep recovery open for the next run and finalize once it also stops."""
+        self.enterContext(patch.object(analyst_summaries, "send_credential_alert"))
         batch_id = str(uuid4())
         tracker_ids = [self.tracker_row(tag, tag=tag) for tag in ("TEST_A", "TEST_B")]
         with self.connection, self.connection.cursor() as cursor:

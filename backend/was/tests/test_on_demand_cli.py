@@ -123,6 +123,9 @@ class OnDemandTests(unittest.TestCase):
 
     def test_credential_rejection_survives_failure_recording_error(self) -> None:
         """Keep exit 77 when the generation failure cannot be saved."""
+        alert = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.send_credential_alert")
+        )
         self.services[
             "generate_report_output"
         ].side_effect = QualysInvalidCredentialsError()
@@ -132,6 +135,12 @@ class OnDemandTests(unittest.TestCase):
         with redirect_stderr(StringIO()) as errors:
             status = on_demand_cli.main(self.arguments(email=True))
         self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        alert.assert_called_once_with(
+            batch_id=None,
+            override_recipients="analyst@example.gov",
+            source_email=None,
+            replay_id=None,
+        )
         self.assertIn("INVALID_CREDENTIALS", errors.getvalue())
         self.assertNotIn("private detail", errors.getvalue())
         self.services["fail_report_run_by_id"].assert_called_once()

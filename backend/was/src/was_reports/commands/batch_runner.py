@@ -47,6 +47,8 @@ from was_reports.data.report_runs import (
 from was_reports.data.stakeholders import list_due_stakeholders_for_report
 from was_reports.qualys.qualys_client import (
     QualysInvalidCredentialsError,
+    configure_credential_alert,
+    notify_credential_failure,
     preserve_credential_failure,
     qualys_command,
 )
@@ -884,6 +886,9 @@ def run_recent_scan_reports(
                         reset_logging_context(run_context)
                     reset_logging_context(candidate_context)
 
+    except QualysInvalidCredentialsError:
+        notify_credential_failure()
+        raise
     finally:
         with preserve_credential_failure(sys.exception()):
             if analyst_batch_id and not dry_run_email and worker_index is None:
@@ -1129,6 +1134,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             and not args.preflight_only
         ):
             analyst_batch_id = analyst_batch_id or str(uuid4())
+        configure_credential_alert(
+            enabled=not args.dry_run_email and not args.preflight_only,
+            batch_id=analyst_batch_id,
+            override_recipients=test_recipients,
+            source_email=args.source_email,
+        )
         if not args.skip_tracker_refresh and not args.preflight_only:
             LOGGER.info("Updating the WAS daily report tracker.")
             tracker_options = {}
@@ -1142,7 +1153,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     stakeholder_tag=stakeholder_tag,
                     **tracker_options,
                 )
-            except Exception:
+            except Exception as error:
+                if isinstance(error, QualysInvalidCredentialsError):
+                    notify_credential_failure()
                 if (
                     args.send_assignee_digests
                     and analyst_batch_id
@@ -1151,7 +1164,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     # Third-Party Libraries
                     from was_reports.reporting import analyst_summaries
 
-                    with preserve_credential_failure(sys.exception()):
+                    with preserve_credential_failure(error):
                         analyst_summaries.finish_batch(
                             analyst_batch_id, outcome="failed"
                         )

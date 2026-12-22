@@ -205,6 +205,49 @@ class InterruptedBatchRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "per-run replacement approval"):
             recovery.validate_application_request(arguments, [inspection])
 
+    def test_unconfirmed_apply_cannot_trigger_an_inspection_alert(self) -> None:
+        """Reject incomplete consent before inspection can consume a batch alert."""
+        self.enterContext(patch.object(recovery, "configure_logging"))
+        self.enterContext(
+            patch.object(
+                recovery,
+                "load_workload",
+                return_value=recovery.RecoveryWorkload(
+                    (101,), "customer", "stored-customer"
+                ),
+            )
+        )
+        self.enterContext(patch.object(recovery, "acquire_coordinator_lock"))
+        self.enterContext(patch.object(recovery, "list_interrupted_report_runs"))
+        inspect = self.enterContext(
+            patch.object(
+                recovery,
+                "inspect_qualys_reports",
+                side_effect=QualysInvalidCredentialsError(),
+            )
+        )
+        alert = self.enterContext(
+            patch.object(recovery.analyst_summaries, "send_credential_alert")
+        )
+        base = ["--batch-id", "0d039ae2-f152-481f-9f15-e89943cfc63b", "--apply"]
+        confirmed = ["--confirm", recovery.RECOVERY_CONFIRMATION]
+        delivery = ["--send-email", "--send-final-summary"]
+        for options in (
+            delivery,
+            confirmed + ["--send-email"],
+            confirmed + ["--send-final-summary"],
+            confirmed + delivery + ["--replace-missing-report-runs", "101"],
+        ):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                recovery.main(base + options)
+        inspect.assert_not_called()
+        alert.assert_not_called()
+        self.assertEqual(
+            recovery.main(base + confirmed + delivery),
+            QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+        )
+        alert.assert_called_once()
+
     def test_main_preview_does_not_recover_or_finalize(self) -> None:
         """Keep the default command path read-only after all live inspection."""
         batch_id = "0d039ae2-f152-481f-9f15-e89943cfc63b"
@@ -503,6 +546,9 @@ class InterruptedBatchRecoveryTests(unittest.TestCase):
 
     def test_rejection_preserved_if_active_operations_cannot_be_verified(self) -> None:
         """Keep the batch open and propagate exit 77 on an inconclusive count."""
+        alert = self.enterContext(
+            patch.object(recovery.analyst_summaries, "send_credential_alert")
+        )
         inspection = recovery.QualysInspection(
             interrupted_report_run(), "FINISHED", None, ()
         )
@@ -554,6 +600,12 @@ class InterruptedBatchRecoveryTests(unittest.TestCase):
             ]
         )
         self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        alert.assert_called_once_with(
+            batch_id="0d039ae2-f152-481f-9f15-e89943cfc63b",
+            override_recipients=None,
+            source_email=None,
+            replay_id=None,
+        )
         count.assert_called_once()
         finish.assert_not_called()
         summary.assert_not_called()

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 # Standard Python Libraries
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from functools import wraps
 import hashlib
 import logging
+import os
 import random
 import sys
 import time
@@ -69,6 +71,64 @@ CommandArguments = ParamSpec("CommandArguments")
 QUALYS_INVALID_CREDENTIALS_EXIT_CODE = 77
 
 
+@dataclass(frozen=True)
+class CredentialAlert:
+    """Carry the current command's approved delivery scope across cleanup."""
+
+    batch_id: str | None = None
+    override_recipients: str | None = None
+    source_email: str | None = None
+    replay_id: str | None = None
+
+
+_credential_alert: ContextVar[CredentialAlert | None] = ContextVar(
+    "credential_alert", default=None
+)
+
+
+def configure_credential_alert(
+    *,
+    enabled: bool = True,
+    batch_id: str | None = None,
+    override_recipients: str | None = None,
+    source_email: str | None = None,
+    replay_id: str | None = None,
+) -> None:
+    """Restrict a CLI alert to the parsed batch, sender and analyst selection."""
+    if _credential_alert.get() is not None:
+        _credential_alert.set(
+            CredentialAlert(batch_id, override_recipients, source_email, replay_id)
+            if enabled
+            else None
+        )
+
+
+def notify_credential_failure() -> None:
+    """Attempt the command's alert once without replacing its credential error."""
+    alert = _credential_alert.get()
+    if alert is None:
+        return
+    # A batch may report the failure before finalization and again at CLI exit.
+    _credential_alert.set(None)
+    try:
+        # Lazy import keeps the client independent of the mailer during startup.
+        # Third-Party Libraries
+        from was_reports.reporting.analyst_summaries import send_credential_alert
+
+        send_credential_alert(
+            batch_id=alert.batch_id,
+            override_recipients=alert.override_recipients,
+            source_email=alert.source_email,
+            replay_id=alert.replay_id,
+        )
+    except Exception as error:
+        # SES and database errors can contain private values.
+        LOGGER.error(
+            "Qualys credential alert delivery could not be confirmed (%s).",
+            type(error).__name__,
+        )
+
+
 class QualysInvalidCredentialsError(Exception):
     """Stop the entire task when Qualys explicitly rejects the credentials."""
 
@@ -115,11 +175,20 @@ def qualys_command(
         *args: CommandArguments.args, **kwargs: CommandArguments.kwargs
     ) -> int:
         """Preserve all other command results and exceptions."""
+        # Coordinated children must return 77 immediately. The coordinator
+        # owns the recipient override and cancels peers before sending.
+        delegated = os.environ.get("WAS_ANALYST_BATCH_ID") and os.environ.get(
+            "WAS_LOG_ROLE"
+        ) in {"tracker", "worker"}
+        token = _credential_alert.set(None if delegated else CredentialAlert())
         try:
             return command(*args, **kwargs)
         except QualysInvalidCredentialsError as error:
             sys.stderr.write("{}\n".format(error))
+            notify_credential_failure()
             return QUALYS_INVALID_CREDENTIALS_EXIT_CODE
+        finally:
+            _credential_alert.reset(token)
 
     return run_command
 

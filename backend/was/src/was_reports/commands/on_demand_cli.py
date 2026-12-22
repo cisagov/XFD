@@ -24,6 +24,7 @@ from was_reports.data.report_runs import (
 )
 from was_reports.qualys.qualys_client import (
     QualysInvalidCredentialsError,
+    configure_credential_alert,
     preserve_credential_failure,
     qualys_command,
 )
@@ -164,6 +165,9 @@ def main(argv: list[str] | None = None) -> int:
     """Return a failure exit code without automatically repeating side effects."""
     configure_logging()
     args = parse_args(argv)
+    configure_credential_alert(
+        enabled=args.send_email, override_recipients=args.test_recipients
+    )
     try:
         run_on_demand(args)
     except (OperationCancelledError, QualysInvalidCredentialsError):

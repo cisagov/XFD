@@ -26,6 +26,7 @@ from was_reports.qualys import report_data
 from was_reports.qualys.qualys_client import (
     QualysClient,
     QualysRequest,
+    configure_credential_alert,
     create_qualys_client,
     qualys_command,
 )
@@ -169,6 +170,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ),
     )
     arguments = parser.parse_args(argv)
+    configure_credential_alert(enabled=arguments.apply)
     if arguments.report_run_id < 1 or (arguments.replace and not arguments.apply):
         parser.error("Use a positive run ID. --replace requires --apply.")
     if arguments.force_replace and not arguments.replace:

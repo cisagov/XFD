@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 
 # Third-Party Libraries
 from psycopg2 import OperationalError
-from was_reports.commands import capacity_test
+from was_reports.commands import batch_coordinator, capacity_test
 from was_reports.qualys.qualys_client import (
     QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
     QualysInvalidCredentialsError,
@@ -285,6 +285,91 @@ class CapacityTestTests(unittest.TestCase):
         self.check_credential_shutdown(claims_clear=False)
         self.check_credential_shutdown(claims_clear=None)
         self.check_credential_shutdown(claims_clear=True, stop_failed=True)
+
+    def test_coordinator_alerts_even_when_final_summary_is_deferred(self):
+        """Two worker rejections yield one scoped alert without a final summary."""
+        run_id = self.arguments().run_id
+        recipient = "analyst@example.gov"
+        first_worker = MagicMock()
+        first_worker.poll.side_effect = [None, QUALYS_INVALID_CREDENTIALS_EXIT_CODE]
+        second_worker = MagicMock()
+        second_worker.poll.return_value = QUALYS_INVALID_CREDENTIALS_EXIT_CODE
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.object(batch_coordinator, "load_env_file"))
+        self.enterContext(patch.object(batch_coordinator, "guard_database"))
+        self.enterContext(
+            patch.object(batch_coordinator, "require_env", return_value="configured")
+        )
+        self.enterContext(
+            patch.object(
+                batch_coordinator,
+                "approved_analyst_recipients",
+                return_value=[recipient],
+            )
+        )
+        self.enterContext(patch.object(capacity_test, "verify_worker_backend"))
+        self.enterContext(patch.object(capacity_test, "configure_logging"))
+        self.enterContext(
+            patch(
+                "was_reports.utils.capacity_telemetry.resource_monitor",
+                return_value=nullcontext(),
+            )
+        )
+        self.enterContext(patch("was_reports.reporting.analyst_summaries.start_batch"))
+        finish = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.finish_batch")
+        )
+        alert = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.send_credential_alert")
+        )
+        self.enterContext(
+            patch.object(
+                capacity_test,
+                "list_ready_report_candidates_from_db",
+                return_value=[SimpleNamespace(id=1, tag="test", template="Standard")],
+            )
+        )
+        self.enterContext(
+            patch.object(capacity_test, "trial_counts", return_value={"sent": 0})
+        )
+        self.enterContext(
+            patch.object(
+                capacity_test,
+                "_can_finalize_after_credential_failure",
+                return_value=False,
+            )
+        )
+        phases = self.enterContext(patch.object(capacity_test, "run_phase"))
+        self.enterContext(
+            patch(
+                "was_reports.utils.capacity_workers.launch_docker_worker",
+                side_effect=[first_worker, second_worker],
+            )
+        )
+        status = batch_coordinator.main(
+            [
+                "--run-id",
+                run_id,
+                "--workers",
+                "2",
+                "--apply",
+                "--output-root",
+                directory,
+                "--test-recipients",
+                recipient,
+            ]
+        )
+        self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        first_worker.stop.assert_called_once()
+        second_worker.stop.assert_called_once()
+        alert.assert_called_once_with(
+            batch_id=run_id,
+            override_recipients=recipient,
+            source_email=None,
+            replay_id=None,
+        )
+        finish.assert_not_called()
+        self.assertEqual(phases.call_count, 2)
 
     def check_credential_shutdown(
         self, *, claims_clear: bool | None, stop_failed=False

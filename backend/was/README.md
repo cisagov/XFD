@@ -463,7 +463,9 @@ If Qualys returns `INVALID_CREDENTIALS`, WAS stops the task immediately
 without retrying, even on HTTP `200` or `401`. The command exits with code
 `77` and explains that the password is likely expired or incorrect. Verify
 `WAS_QUALYS_USERNAME` and `WAS_QUALYS_PASSWORD` before attempting any more
-Qualys API tasks.
+Qualys API tasks. WAS also attempts a dedicated
+[analyst alert](docs/operator-setup-and-commands.md#qualys-credential-alerts)
+when it receives this code. WAS cannot predict when a password will expire.
 
 Qualys read operations retry transient connection failures, timeouts,
 HTTP `429`, and selected HTTP `5xx` responses unless Qualys rejects the
@@ -1568,11 +1570,16 @@ resolve beneath `WAS_OUTPUT_DIRECTORY`.
 
 ### Shared Analyst Batch Summaries
 
-The reporting batch sends two shared SES emails, not individual assignment
-emails. Both include all analysts with `was_assignees.email_enabled IS TRUE`,
+The reporting batch sends two shared SES summaries. Both include all
+analysts with `was_assignees.email_enabled IS TRUE`,
 including inactive analysts. This does not change eligibility for assignments.
 Test-recipient overrides apply to both emails and must resolve to email-enabled
 analysts. Customer reports retain their existing delivery behavior.
+
+A separate `INVALID_CREDENTIALS` alert uses the same analyst recipient rules.
+It can be sent even if the final summary is deferred. Before deploying,
+apply the [credential alert schema update](docs/daily_report_tracker_schema.md#qualys-credential-alert-deployment)
+to existing WAS databases.
 
 The tracker-completion email summarizes the planned workload before generation:
 report counts, NWS/error report and affected-webapp counts, tracker duration, and

@@ -16,6 +16,7 @@ from lxml import etree  # nosec B410
 from lxml.builder import E  # nosec B410
 from was_reports.qualys.qualys_client import (
     QualysRequest,
+    configure_credential_alert,
     create_qualys_client,
     qualys_command,
 )
@@ -306,6 +307,7 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--confirm-name-date-matches", action="store_true")
     arguments = parser.parse_args()
+    configure_credential_alert(enabled=arguments.apply)
     if arguments.apply and not arguments.confirm_name_date_matches:
         parser.error(
             "--apply requires --confirm-name-date-matches after preview review"

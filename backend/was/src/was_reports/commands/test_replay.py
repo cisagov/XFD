@@ -23,6 +23,7 @@ from was_reports.data.report_runs import (
 from was_reports.data.test_replay import list_replay_candidates, reserve_replay_run
 from was_reports.qualys.qualys_client import (
     QualysInvalidCredentialsError,
+    configure_credential_alert,
     qualys_command,
 )
 from was_reports.storage.s3_reports import resolve_storage_mode
@@ -180,6 +181,12 @@ def main(argv: list[str] | None = None) -> int:
     """Preview first by default; application writes only isolated test records."""
     arguments = parse_args(argv)
     recipient = ",".join(approved_analyst_recipients(arguments.test_recipients))
+    configure_credential_alert(
+        enabled=arguments.apply,
+        replay_id=arguments.replay_id,
+        override_recipients=recipient,
+        source_email=arguments.source_email,
+    )
     candidates = list_replay_candidates(
         days_back=arguments.days_back,
         manual_tracker_ids=arguments.manual_tracker_ids,

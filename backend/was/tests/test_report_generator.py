@@ -26,14 +26,19 @@ class ReportGeneratorTests(unittest.TestCase):
     @patch.object(report_generator, "resolve_report_password")
     def test_only_cli_converts_rejection_to_exit_code(self, resolve, generate) -> None:
         """Preserve recovery information for Python callers and show it on the CLI."""
+        alert = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.send_credential_alert")
+        )
         rejection = QualysInvalidCredentialsError(creation_uncertain=True)
         generate.side_effect = rejection
         arguments = ["--tag", "TAG"]
         with self.assertRaises(QualysInvalidCredentialsError) as caught:
             report_generator.main(arguments)
         self.assertIs(caught.exception, rejection)
+        alert.assert_not_called()
         with redirect_stderr(StringIO()) as errors:
             status = report_generator.cli(arguments)
+        alert.assert_called_once()
         self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
         self.assertEqual(errors.getvalue().strip(), str(rejection))
 

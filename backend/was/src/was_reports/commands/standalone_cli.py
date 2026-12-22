@@ -27,6 +27,7 @@ from was_reports.data.standalone_targets import (
 )
 from was_reports.qualys.qualys_client import (
     QualysInvalidCredentialsError,
+    configure_credential_alert,
     create_qualys_client,
     preserve_credential_failure,
     qualys_command,
@@ -139,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         default=getenv("WAS_REPORT_STAGING_DIRECTORY", DEFAULT_STAGING_DIRECTORY),
     )
     args = parser.parse_args(argv)
+    configure_credential_alert(enabled=args.send_email)
     try:
         run_standalone(args)
     except (OperationCancelledError, QualysInvalidCredentialsError):

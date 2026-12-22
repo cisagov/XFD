@@ -58,11 +58,15 @@ class ResumeReconciledReportsTests(unittest.TestCase):
 
     def test_credential_rejection_stops_before_second_claim(self) -> None:
         """Leave later leases and original failure markers untouched on exit 77."""
+        alert = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.send_credential_alert")
+        )
         self.process.side_effect = QualysInvalidCredentialsError()
         self.assertEqual(
             resume.main(self.arguments), QUALYS_INVALID_CREDENTIALS_EXIT_CODE
         )
         self.assertIn("INVALID_CREDENTIALS", self.errors.getvalue())
+        alert.assert_called_once()
         self.claim.assert_called_once()
         self.assertEqual(self.claim.call_args.args[1], 41)
         self.process.assert_called_once()
