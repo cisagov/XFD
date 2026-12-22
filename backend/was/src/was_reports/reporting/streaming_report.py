@@ -132,6 +132,23 @@ def _required_text(element, name: str) -> str:
     return "".join(child.itertext())
 
 
+def _cvss_base(element) -> str:
+    """Return the CVSS base score from a QID glossary element.
+
+    Qualys changed its XML structure in late 2026 to nest the CVSS base score
+    under CVSS_V3/BASE while leaving the legacy CVSS_BASE field populated with
+    the literal string NA. For reports generated before that change, CVSS_BASE
+    carries the real value and CVSS_V3/BASE is absent. This function tries the
+    new location first and falls back to the legacy field.
+    """
+    cvss_v3 = _child(element, "CVSS_V3")
+    if cvss_v3 is not None:
+        v3_base = _text(cvss_v3, "BASE", "")
+        if v3_base and v3_base != "NA":
+            return v3_base
+    return _text(element, "CVSS_BASE")
+
+
 def _clear_element(element) -> None:
     """Release a processed subtree and preceding siblings from the parser."""
     element.clear()
@@ -184,7 +201,7 @@ def _qid_definition(element) -> Tuple[str, QidDefinition, str, str]:
             description=clean_glossary_text(_required_text(element, "DESCRIPTION")),
             impact=clean_glossary_text(_required_text(element, "IMPACT")),
             solution=clean_glossary_text(_required_text(element, "SOLUTION")),
-            cvss=_text(element, "CVSS_BASE"),
+            cvss=_cvss_base(element),
             cve=_text(element, "CVE"),
             cwe=_text(element, "CWE"),
         ),
