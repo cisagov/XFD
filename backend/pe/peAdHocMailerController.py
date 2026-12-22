@@ -193,7 +193,7 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
     job_id = event.get("jobId", "").strip()
     orgs = event.get("orgs")
     summary_to = event.get("summaryTo") or ""
-    test_emails = event.get("testEmails") or ""
+    test_emails_raw = event.get("testEmails")
     local = is_local_mode(event)
 
     if not job_id:
@@ -206,6 +206,17 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
             "statusCode": 400,
             "body": json.dumps({"error": "orgs is required"}),
         }
+    # Distinguish "omitted" (real contacts) from "provided but blank" (mistake).
+    if test_emails_raw is not None and not str(test_emails_raw).strip():
+        return {
+            "statusCode": 400,
+            "body": json.dumps(
+                {
+                    "error": "testEmails must not be blank when provided; omit it to send to real org contacts"
+                }
+            ),
+        }
+    test_emails = test_emails_raw or ""
 
     orgs_arg = _resolve_orgs_arg(orgs)
 
