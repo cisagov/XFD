@@ -43,7 +43,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Union, cast
 from urllib.parse import urlparse
 
 # Third-Party Libraries
@@ -573,6 +573,56 @@ def start_workers(
     if local:
         return start_local_docker_workers(scan_list, worker_keys_by_scan)
     return start_fargate_tasks(scan_list, worker_keys_by_scan)
+
+
+def get_active_worker_counts() -> dict[str, int]:
+    """Get count of active/starting Fargate workers for each scan type."""
+    # Fargate info
+    ecs = boto3.client("ecs")
+    cluster = os.environ["PE_FARGATE_CLUSTER_NAME"]
+    task_definition = os.environ["PE_FARGATE_TASK_DEFINITION_NAME"]
+    family = task_definition.rsplit("/", 1)[-1].split(":", 1)[0]
+    counts: dict[str, int] = {}
+    # Iterate over RUNNING tasks in the cluster
+    for page in ecs.get_paginator("list_tasks").paginate(
+        cluster=cluster,
+        family=family,
+        launchType="FARGATE",
+        desiredStatus="RUNNING",
+    ):
+        # Get task ARNs for this page of results
+        task_arns = page.get("taskArns", [])
+        if not task_arns:
+            # Skip to next page if no tasks found
+            continue
+        # Get task details
+        response = ecs.describe_tasks(cluster=cluster, tasks=task_arns)
+        if response.get("failures"):
+            raise RuntimeError("Unable to verify active PE Fargate workers")
+        # Parse task details
+        for task in response["tasks"]:
+            # Skip stopped tasks
+            if task.get("lastStatus") == "STOPPED":
+                continue
+            # Iterate over container overrides for this task
+            for override in task.get("overrides", {}).get("containerOverrides", []):
+                # Skip non-main containers
+                if override.get("name") != "main":
+                    continue
+                # Extract scan name from environment variables
+                scan_name = next(
+                    (
+                        item["value"]
+                        for item in override.get("environment", [])
+                        if item["name"] == "SERVICE_TYPE"
+                    ),
+                    None,
+                )
+                # If scan name found, increment count for this scan type
+                if scan_name:
+                    counts[scan_name] = counts.get(scan_name, 0) + 1
+    # Return number of active Fargate workers for each scan type
+    return counts
 
 
 def run(event: Dict[str, Any]) -> Dict[str, Any]:
