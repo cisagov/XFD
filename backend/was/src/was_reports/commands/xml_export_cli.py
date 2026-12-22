@@ -13,7 +13,12 @@ from lxml import etree, objectify  # nosec B410
 
 # First-Party Libraries
 from was_reports.commands.report_generator import validate_stakeholder_tag
-from was_reports.qualys.qualys_client import QualysClient, create_qualys_client
+from was_reports.qualys.qualys_client import (
+    QualysClient,
+    QualysInvalidCredentialsError,
+    create_qualys_client,
+    qualys_command,
+)
 from was_reports.qualys.report_data import (
     create_webapp_xml_report,
     delete_report,
@@ -70,18 +75,25 @@ def export_xml_report(
         template_path=template_path,
     )
 
+    cleanup_allowed = True
     try:
         wait_for_report_completion(client, report_id)
         report_xml = get_report_xml(client, report_id)
         sanitized_xml = sanitize_report_xml(report_xml)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(sanitized_xml)
+    except QualysInvalidCredentialsError:
+        cleanup_allowed = False
+        raise
     finally:
-        try:
-            if not delete_report(client, report_id):
+        if cleanup_allowed:
+            try:
+                if not delete_report(client, report_id):
+                    LOGGER.warning("Temporary XML report cleanup failed.")
+            except QualysInvalidCredentialsError:
+                raise
+            except Exception:
                 LOGGER.warning("Temporary XML report cleanup failed.")
-        except Exception:
-            LOGGER.warning("Temporary XML report cleanup failed.")
 
     return output_path
 
@@ -117,6 +129,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+@qualys_command
 def main(argv: Optional[List[str]] = None) -> int:
     """Run the stakeholder XML export command."""
     configure_logging()

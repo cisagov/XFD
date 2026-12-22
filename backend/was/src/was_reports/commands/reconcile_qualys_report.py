@@ -27,6 +27,7 @@ from was_reports.qualys.qualys_client import (
     QualysClient,
     QualysRequest,
     create_qualys_client,
+    qualys_command,
 )
 from was_reports.reporting.report_retrieval import report_request_name
 from was_reports.utils.database import connect
@@ -143,6 +144,7 @@ def reconcile(
     return f"{label} reconciled with Qualys ID {report_id}. Resume the original report through its generation workflow."
 
 
+@qualys_command
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the preview-first CLI and return a nonzero status for blocked recovery."""
     parser = argparse.ArgumentParser(description=__doc__)

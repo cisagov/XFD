@@ -34,7 +34,11 @@ from was_reports.data.report_runs import (
     list_interrupted_report_runs,
     touch_report_run_by_id,
 )
-from was_reports.qualys.qualys_client import create_qualys_client
+from was_reports.qualys.qualys_client import (
+    QualysInvalidCredentialsError,
+    create_qualys_client,
+    qualys_command,
+)
 from was_reports.qualys.report_data import get_report_status
 from was_reports.reporting import analyst_summaries
 from was_reports.storage.s3_reports import S3_STORAGE
@@ -389,6 +393,7 @@ def recover_run(
     generated = False
     sent = False
     error_name = None
+    credential_error = None
     delivery_started = None
     artifact_type = "pdf"
     try:
@@ -447,12 +452,15 @@ def recover_run(
                 summarize_report_failure(error),
                 error,
             )
-        print(
-            "Run {} recovery failed: {}.".format(
-                report_run.id, exception_details(error, include_origin=False)
-            ),
-            file=sys.stderr,
-        )
+        if isinstance(error, QualysInvalidCredentialsError):
+            credential_error = error
+        else:
+            print(
+                "Run {} recovery failed: {}.".format(
+                    report_run.id, exception_details(error, include_origin=False)
+                ),
+                file=sys.stderr,
+            )
     analyst_summaries.record_report_attempt(
         batch_id,
         interrupted_run.source_tracker_id,
@@ -466,6 +474,8 @@ def recover_run(
         ),
         artifact_type=artifact_type,
     )
+    if credential_error is not None:
+        raise credential_error
     return generated and sent
 
 
@@ -479,6 +489,7 @@ def active_operation_count(connection) -> int:
         return int(cursor.fetchone()[0])
 
 
+@qualys_command
 def main(raw_arguments: Sequence[str] | None = None) -> int:
     """Preview interrupted state or perform explicitly confirmed recovery."""
     configure_logging()

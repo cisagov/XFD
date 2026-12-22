@@ -45,6 +45,10 @@ from was_reports.data.report_runs import (
     touch_report_run_by_id,
 )
 from was_reports.data.stakeholders import list_due_stakeholders_for_report
+from was_reports.qualys.qualys_client import (
+    QualysInvalidCredentialsError,
+    qualys_command,
+)
 from was_reports.qualys.report_data import QualysReportCreationUncertainError
 from was_reports.reporting.exceptions import (
     ReportXmlDiskSpaceError,
@@ -140,6 +144,9 @@ def current_epoch_seconds() -> int:
 
 def summarize_report_failure(exception: Exception) -> str:
     """Return a safe report failure summary for database storage."""
+    if isinstance(exception, QualysInvalidCredentialsError):
+        return str(exception)
+
     if isinstance(exception, QualysReportCreationUncertainError):
         return (
             "Qualys report creation outcome is uncertain; reconcile before retrying. "
@@ -409,7 +416,7 @@ def run_due_reports(
                 output_path=output_reference,
                 artifact_type="pdf",
             )
-        except OperationCancelledError as exception:
+        except (OperationCancelledError, QualysInvalidCredentialsError) as exception:
             record_generation_failure(
                 report_run,
                 summarize_report_failure(exception),
@@ -755,12 +762,26 @@ def run_recent_scan_reports(
                     generated_count += 1
                     generation_duration = monotonic() - attempt_started
                     attempt_started = None
-                except OperationCancelledError as exception:
+                except (
+                    OperationCancelledError,
+                    QualysInvalidCredentialsError,
+                ) as exception:
                     record_generation_failure(
                         report_run,
                         summarize_report_failure(exception),
                         exception,
                     )
+                    if pre_claimed_map and isinstance(
+                        exception, QualysInvalidCredentialsError
+                    ):
+                        # Resume claims every run up front. Release only the
+                        # unattempted claims with their original lease tokens.
+                        for pending_candidate in candidates[candidate_index:]:
+                            record_generation_failure(
+                                pre_claimed_map[pending_candidate.id],
+                                f"Generation not started. {QualysInvalidCredentialsError()}",
+                                exception,
+                            )
                     raise
                 except Exception as exception:
                     attempt_error = type(exception).__name__
@@ -1036,6 +1057,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+@qualys_command
 def main(argv: Optional[List[str]] = None) -> int:
     """Run scheduled WAS report generation."""
     configure_logging()

@@ -18,6 +18,7 @@ from was_reports.data.qualys_reconciliation import (
     claim_failed_creation_run_reset,
     claim_reconciled_run_reset,
 )
+from was_reports.qualys.qualys_client import qualys_command
 from was_reports.storage.s3_reports import S3_STORAGE
 from was_reports.utils.database import connect
 from was_reports.utils.env import getenv, require_env
@@ -88,6 +89,7 @@ def _format_check(check: RunCheck) -> str:
     )
 
 
+@qualys_command
 def main(argv: Sequence[str] | None = None) -> int:
     """Preview or re-generate reports after Qualys artifact failures are resolved.
 

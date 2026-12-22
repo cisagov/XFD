@@ -14,7 +14,11 @@ from lxml import etree  # nosec B410
 
 # The builder creates trusted outbound XML with fixed element names.
 from lxml.builder import E  # nosec B410
-from was_reports.qualys.qualys_client import QualysRequest, create_qualys_client
+from was_reports.qualys.qualys_client import (
+    QualysRequest,
+    create_qualys_client,
+    qualys_command,
+)
 from was_reports.tracker.qualys_scans import (
     execution_detail_bounds,
     normalize_schedule_name,
@@ -290,7 +294,8 @@ def run_backfill(
     }
 
 
-def main() -> None:
+@qualys_command
+def main() -> int:
     """Expose explicit preview/apply controls without report side effects."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--since", type=date.fromisoformat, required=True)
@@ -348,7 +353,8 @@ def main() -> None:
         )
     for identifier, started, ended in result["updated_rows"]:
         print("Updated tracker {}: start={} end={}".format(identifier, started, ended))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

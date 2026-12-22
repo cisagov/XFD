@@ -19,6 +19,7 @@ from was_reports.qualys import report_data
 from was_reports.qualys.qualys_client import (
     RETRYABLE_STATUS_CODES,
     QualysClient,
+    QualysResponseCheck,
     QualysRetryPolicy,
     TimeoutSession,
     execute_retryable_operation,
@@ -249,6 +250,32 @@ def wait_for_report_completion(
         )
 
 
+def _open_report_stream(session: Any, url: str) -> requests.Response:
+    """Check HTTP error bodies before retrying a direct report download."""
+    try:
+        response = session.get(url, stream=True)
+        response.raise_for_status()
+        return response
+    except requests.HTTPError as error:
+        response = error.response
+        if response is None:
+            raise
+        check = QualysResponseCheck()
+        if response.raw is None:
+            check.feed(response.content)
+            raise
+        try:
+            for chunk in response.iter_content(chunk_size=4096):
+                if not check.feed(chunk):
+                    break
+        except requests.RequestException:
+            # Preserve the original HTTP status if its body is unreadable.
+            raise error from None
+        finally:
+            response.close()
+        raise
+
+
 def _stream_report_xml_once(
     session: Any,
     url: str,
@@ -259,8 +286,7 @@ def _stream_report_xml_once(
     """Stream one Qualys XML response to an owner-readable temporary file."""
     output_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     partial_path = output_path.with_name("{}.part".format(output_path.name))
-    response = session.get(url, stream=True)
-    response.raise_for_status()
+    response = _open_report_stream(session, url)
     content_length = getattr(response, "headers", {}).get("Content-Length")
     if content_length is not None:
         try:
@@ -277,10 +303,12 @@ def _stream_report_xml_once(
         partial_path.unlink(missing_ok=True)
         with partial_path.open("xb") as output_file:
             partial_path.chmod(0o600)
+            check = QualysResponseCheck()
             for chunk in response.iter_content(chunk_size=REPORT_XML_CHUNK_BYTES):
                 raise_if_operation_cancelled()
                 if not chunk:
                     continue
+                check.feed(chunk)
                 total_bytes += len(chunk)
                 if total_bytes > maximum_bytes:
                     raise ReportXmlSizeLimitError(total_bytes, maximum_bytes)
@@ -330,8 +358,7 @@ def _stream_detail_pdf_once(
     header_bytes = bytearray()
     tail_bytes = bytearray()
     try:
-        response = session.get(url, stream=True)
-        response.raise_for_status()
+        response = _open_report_stream(session, url)
         content_length = getattr(response, "headers", {}).get("Content-Length")
         if content_length is not None:
             try:
@@ -347,10 +374,12 @@ def _stream_detail_pdf_once(
 
         with os.fdopen(file_descriptor, "wb") as output_file:
             file_descriptor = -1
+            check = QualysResponseCheck()
             for chunk in response.iter_content(chunk_size=DETAIL_PDF_CHUNK_BYTES):
                 raise_if_operation_cancelled()
                 if not chunk:
                     continue
+                check.feed(chunk)
                 total_bytes += len(chunk)
                 if total_bytes > maximum_bytes:
                     raise ReportPdfSizeLimitError(total_bytes, maximum_bytes)

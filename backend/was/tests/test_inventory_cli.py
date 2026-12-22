@@ -1,18 +1,54 @@
 """Tests for the WAS stakeholder inventory command."""
 
 # Standard Python Libraries
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import unittest
 from unittest.mock import Mock, call, patch
 
 # Third-Party Libraries
+import requests
+
 # First-Party Libraries
 from was_reports.commands import inventory_cli
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    create_qualys_client,
+)
+from was_reports.utils.qualys_config import QualysCredentials
 
 
 class InventoryCliTests(unittest.TestCase):
     """Validate inventory collection and operator output."""
+
+    @patch("requests.Session.post")
+    @patch("was_reports.commands.inventory_cli.create_qualys_client")
+    def test_rejection_reaches_operator_without_raw_server_detail(
+        self, create_client, post
+    ) -> None:
+        """Exercise the actual connector and CLI with an offline HTTP rejection."""
+        response = requests.Response()
+        response.status_code = 401
+        response._content = (
+            b"<ServiceResponse><responseCode>INVALID_CREDENTIALS</responseCode>"
+            b"<errorMessage>private detail</errorMessage></ServiceResponse>"
+        )
+        post.return_value = response
+        create_client.return_value = create_qualys_client(
+            QualysCredentials("user", "secret", "qualys.example")
+        )
+        output = io.StringIO()
+        with redirect_stderr(output), redirect_stdout(output):
+            result = inventory_cli.main([])
+        post.assert_called_once()
+        self.assertEqual(result, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        message = output.getvalue()
+        self.assertIn("INVALID_CREDENTIALS", message)
+        self.assertIn("Qualys API user credentials are invalid", message)
+        self.assertIn("expired or incorrect", message)
+        self.assertIn("before attempting any further Qualys API tasks", message)
+        self.assertNotIn("private detail", message)
+        self.assertNotIn("secret", message)
 
     @patch("was_reports.commands.inventory_cli.count_webapps")
     @patch("was_reports.commands.inventory_cli.list_customer_tags")

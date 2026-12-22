@@ -18,7 +18,11 @@ from lxml.builder import E  # nosec B410
 import requests
 
 # First-Party Libraries
-from was_reports.qualys.qualys_client import QualysClient, QualysRequest
+from was_reports.qualys.qualys_client import (
+    QualysClient,
+    QualysInvalidCredentialsError,
+    QualysRequest,
+)
 from was_reports.utils.env import getenv
 from was_reports.utils.operation_cancellation import (
     cancellable_sleep,
@@ -583,7 +587,10 @@ def reconcile_created_report(
     deadline = monotonic_function() + resolved_timeout
     while True:
         raise_if_operation_cancelled()
-        matching_reports = search_reports(client, report_name, report_format)
+        try:
+            matching_reports = search_reports(client, report_name, report_format)
+        except QualysInvalidCredentialsError as error:
+            raise QualysInvalidCredentialsError(creation_uncertain=True) from error
         if len(matching_reports) == 1:
             report_id = matching_reports[0].report_id
             LOGGER.info(

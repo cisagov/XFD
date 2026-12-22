@@ -19,6 +19,7 @@ from requests.exceptions import HTTPError
 # First-Party Libraries
 from was_reports.commands import recover_interrupted_batch as recovery
 from was_reports.data.report_runs import InterruptedReportRun, ReportRun
+from was_reports.qualys.qualys_client import QualysInvalidCredentialsError
 
 
 def test_recipient_scope(address: str) -> str:
@@ -436,6 +437,51 @@ class InterruptedBatchRecoveryTests(unittest.TestCase):
         record_generation_failure.assert_not_called()
         record_report_attempt.assert_called_once()
         touch_report_run.assert_called()
+
+    @patch.object(recovery, "touch_report_run_by_id", return_value=True)
+    @patch.object(recovery.analyst_summaries, "record_report_attempt")
+    @patch.object(recovery, "record_generation_failure")
+    @patch.object(recovery, "send_report_run_email")
+    @patch.object(
+        recovery, "generate_report_output", side_effect=QualysInvalidCredentialsError()
+    )
+    @patch.object(recovery, "claim_interrupted_report_run")
+    def test_invalid_credentials_abort_recovery(
+        self, claim, generate, send, failure, attempt, touch
+    ) -> None:
+        """Record the failed attempt and stop the recovery loop before delivery."""
+        claim.return_value = ReportRun(
+            id=5093,
+            stakeholder_tag="TAG",
+            status="running",
+            generation_token="new-generation-token",
+        )
+        inspection = recovery.QualysInspection(
+            report_run=interrupted_report_run(),
+            detail_status="FINISHED",
+            xml_status=None,
+            missing_labels=(),
+        )
+
+        with self.assertRaises(QualysInvalidCredentialsError):
+            recovery.recover_run(
+                inspection,
+                MagicMock(),
+                recovery_arguments(),
+                "source@example.gov",
+                "batch-id",
+                None,
+            )
+
+        generate.assert_called_once()
+        failure.assert_called_once()
+        attempt.assert_called_once()
+        self.assertEqual(
+            attempt.call_args.kwargs["error"], "QualysInvalidCredentialsError"
+        )
+        self.assertFalse(attempt.call_args.kwargs["generated"])
+        self.assertFalse(attempt.call_args.kwargs["sent"])
+        send.assert_not_called()
 
     def test_main_applied_test_recovery_preserves_recipient_override(self) -> None:
         """Send recovered reports and the final summary only to test recipients."""

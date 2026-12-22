@@ -25,7 +25,11 @@ from was_reports.data.standalone_targets import (
     StandaloneTargetError,
     create_standalone_request,
 )
-from was_reports.qualys.qualys_client import create_qualys_client
+from was_reports.qualys.qualys_client import (
+    QualysInvalidCredentialsError,
+    create_qualys_client,
+    qualys_command,
+)
 from was_reports.qualys.report_data import get_tag_details
 from was_reports.reporting.latex_renderer import validate_filename_component
 from was_reports.utils.env import getenv, require_env
@@ -112,6 +116,7 @@ def run_standalone(args: argparse.Namespace) -> int:
     return run.id
 
 
+@qualys_command
 def main(argv: list[str] | None = None) -> int:
     """Explicit standalone entry point; never selected by daily batches."""
     configure_logging()
@@ -134,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         run_standalone(args)
-    except OperationCancelledError:
+    except (OperationCancelledError, QualysInvalidCredentialsError):
         raise
     except (
         StandaloneTargetError,

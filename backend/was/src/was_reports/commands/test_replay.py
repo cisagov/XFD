@@ -21,6 +21,10 @@ from was_reports.data.report_runs import (
     touch_report_run_by_id,
 )
 from was_reports.data.test_replay import list_replay_candidates, reserve_replay_run
+from was_reports.qualys.qualys_client import (
+    QualysInvalidCredentialsError,
+    qualys_command,
+)
 from was_reports.storage.s3_reports import resolve_storage_mode
 from was_reports.utils.env import getenv, require_env
 from was_reports.utils.logging_config import configure_logging
@@ -171,6 +175,7 @@ def execute_candidate(candidate, arguments: argparse.Namespace, recipient: str) 
     return True
 
 
+@qualys_command
 def main(argv: list[str] | None = None) -> int:
     """Preview first by default; application writes only isolated test records."""
     arguments = parse_args(argv)
@@ -278,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
         raise_if_operation_cancelled()
         try:
             execute_candidate(candidate, arguments, recipient)
-        except OperationCancelledError:
+        except (OperationCancelledError, QualysInvalidCredentialsError):
             raise
         except Exception as error:
             failures += 1

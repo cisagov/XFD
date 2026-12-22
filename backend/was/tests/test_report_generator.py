@@ -1,8 +1,9 @@
 """Tests for the production WAS report generator CLI."""
 
 # Standard Python Libraries
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 from threading import Event
 import unittest
@@ -11,11 +12,30 @@ from unittest.mock import Mock, patch
 # Third-Party Libraries
 # First-Party Libraries
 from was_reports.commands import report_generator
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    QualysInvalidCredentialsError,
+)
 from was_reports.utils import operation_lease
 
 
 class ReportGeneratorTests(unittest.TestCase):
     """Validate production report arguments and password handling."""
+
+    @patch.object(report_generator, "generate_production_report")
+    @patch.object(report_generator, "resolve_report_password")
+    def test_only_cli_converts_rejection_to_exit_code(self, resolve, generate) -> None:
+        """Preserve recovery information for Python callers and show it on the CLI."""
+        rejection = QualysInvalidCredentialsError(creation_uncertain=True)
+        generate.side_effect = rejection
+        arguments = ["--tag", "TAG"]
+        with self.assertRaises(QualysInvalidCredentialsError) as caught:
+            report_generator.main(arguments)
+        self.assertIs(caught.exception, rejection)
+        with redirect_stderr(StringIO()) as errors:
+            status = report_generator.cli(arguments)
+        self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        self.assertEqual(errors.getvalue().strip(), str(rejection))
 
     def test_generation_forwards_token_to_all_polling_callbacks(self) -> None:
         """Keep persisted Qualys state bound to the generation owner."""

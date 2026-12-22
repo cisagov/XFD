@@ -34,7 +34,7 @@ from was_reports.qualys.qualys_admin import (
     delete_webapp,
     find_webapp_identity,
 )
-from was_reports.qualys.qualys_client import QualysClient
+from was_reports.qualys.qualys_client import QualysClient, QualysInvalidCredentialsError
 from was_reports.qualys.report_data import count_webapps
 from was_reports.tracker.assignments import round_robin_assignee
 from was_reports.tracker.models import (
@@ -963,6 +963,9 @@ def update_execution(
         if failure_recorded:
             record_tracker_digest_failure(row_id, conn)
         conn.commit()
+        if isinstance(logged_error, QualysInvalidCredentialsError):
+            # Preserve the deletion claim outcome before stopping the refresh.
+            raise logged_error from None
         if not failure_recorded:
             raise
         return 1

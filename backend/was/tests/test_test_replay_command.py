@@ -2,7 +2,8 @@
 
 # Standard Python Libraries
 import argparse
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stderr
+from io import StringIO
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +11,10 @@ from unittest.mock import patch
 from was_reports.commands import test_replay
 from was_reports.data.report_runs import ReportRun
 from was_reports.data.test_replay import ReplayCandidate
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    QualysInvalidCredentialsError,
+)
 
 
 class TestReplayCommandTests(unittest.TestCase):
@@ -35,6 +40,37 @@ class TestReplayCommandTests(unittest.TestCase):
             staging_directory="/tmp",
             storage_mode="local",
         )
+
+    @patch.object(
+        test_replay, "execute_candidate", side_effect=QualysInvalidCredentialsError()
+    )
+    @patch.object(test_replay, "list_replay_candidates")
+    @patch.object(
+        test_replay, "approved_analyst_recipients", return_value=["analyst@example.gov"]
+    )
+    def test_invalid_credentials_stop_replay(self, approved, candidates, execute):
+        """Stop before the next selected report and tell the analyst why."""
+        candidates.return_value = [self.manual, self.pdf]
+        with redirect_stderr(StringIO()) as errors:
+            result = test_replay.main(
+                [
+                    "--test-recipients",
+                    "analyst@example.gov",
+                    "--apply",
+                    "--replay-id",
+                    self.arguments.replay_id,
+                    "--manual-tracker-ids",
+                    "11",
+                    "--report-run-ids",
+                    "20",
+                    "--source-email",
+                    "sender@example.gov",
+                ]
+            )
+        self.assertEqual(result, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        self.assertIn("INVALID_CREDENTIALS", errors.getvalue())
+        execute.assert_called_once()
+        self.assertEqual(execute.call_args.args[0], self.manual)
 
     @patch.object(test_replay, "execute_candidate")
     @patch.object(test_replay, "list_replay_candidates")

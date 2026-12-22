@@ -2,6 +2,7 @@
 
 # Standard Python Libraries
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import logging
@@ -11,7 +12,7 @@ import signal
 import subprocess  # nosec B404
 import sys
 from threading import Event, Thread
-from time import monotonic
+from time import monotonic, sleep
 from uuid import UUID, uuid4
 
 # Third-Party Libraries
@@ -19,6 +20,11 @@ from was_mailer.email_reports import approved_recipient_scope
 from was_mailer.message import approved_analyst_recipients
 from was_reports.data.daily_report_tracker import list_ready_report_candidates_from_db
 from was_reports.data.report_runs import list_report_runs_ready_for_email_from_db
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    QualysInvalidCredentialsError,
+    qualys_command,
+)
 from was_reports.utils.database import connect
 from was_reports.utils.env import load_env_file, require_env
 from was_reports.utils.logging_config import configure_logging
@@ -508,9 +514,39 @@ def run_phase(arguments, *, check, timeout, environment=None):
     except BaseException:
         stop_process(process)
         raise
+    if check and returncode == QUALYS_INVALID_CREDENTIALS_EXIT_CODE:
+        raise QualysInvalidCredentialsError()
     if check and returncode:
         raise subprocess.CalledProcessError(returncode, arguments)
     return subprocess.CompletedProcess(arguments, returncode)
+
+
+def _poll_worker_statuses(workers) -> list[int | None]:
+    """Abort on any credential rejection, even while earlier workers are busy."""
+    statuses = [worker.poll() for worker in workers]
+    if QUALYS_INVALID_CREDENTIALS_EXIT_CODE in statuses:
+        raise QualysInvalidCredentialsError()
+    return statuses
+
+
+def _stop_workers(workers, backend: str, *, concurrent: bool) -> list[str]:
+    """Stop all owned workers, signaling peers together after credential rejection."""
+
+    def stop_worker(worker) -> str | None:
+        """Keep one cleanup failure from preventing another worker's shutdown."""
+        try:
+            if backend == "docker":
+                worker.stop()
+            elif worker.poll() is None:
+                stop_process(worker)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return type(error).__name__
+        return None
+
+    if concurrent and len(workers) > 1:
+        with ThreadPoolExecutor(max_workers=len(workers)) as executor:
+            return [error for error in executor.map(stop_worker, workers) if error]
+    return [error for error in map(stop_worker, workers) if error]
 
 
 def execute_trial(arguments, recipients, output_directory):
@@ -733,6 +769,7 @@ def execute_trial(arguments, recipients, output_directory):
             )
             checkpoint_active_duration("tracker-summary")
             for worker_index in range(arguments.workers if expected_count else 0):
+                _poll_worker_statuses(workers)
                 worker_command = command(
                     "was_reports.commands.batch_runner",
                     "--recent-scans",
@@ -777,7 +814,10 @@ def execute_trial(arguments, recipients, output_directory):
                             start_new_session=True,
                         )
                     )
-            statuses = [worker.wait(timeout=remaining()) for worker in workers]
+            statuses = _poll_worker_statuses(workers)
+            while None in statuses:
+                sleep(min(0.1, remaining()))
+                statuses = _poll_worker_statuses(workers)
             checkpoint_active_duration("workers-complete")
             delivery = (
                 run_phase(
@@ -839,15 +879,11 @@ def execute_trial(arguments, recipients, output_directory):
             )
             raise
         finally:
-            cleanup_errors = []
-            for worker in workers:
-                try:
-                    if arguments.worker_backend == "docker":
-                        worker.stop()
-                    elif worker.poll() is None:
-                        stop_process(worker)
-                except Exception as error:
-                    cleanup_errors.append(type(error).__name__)
+            cleanup_errors = _stop_workers(
+                workers,
+                arguments.worker_backend,
+                concurrent=isinstance(sys.exception(), QualysInvalidCredentialsError),
+            )
             if cleanup_errors:
                 result["worker_cleanup_errors"] = cleanup_errors
                 workflow_clean = False
@@ -951,6 +987,7 @@ def execute_trial(arguments, recipients, output_directory):
     return 0 if result["workflow_completed"] else 1
 
 
+@qualys_command
 def main(argv=None):
     """Run read-only isolation checks by default without external side effects."""
     arguments = parse_args(argv)

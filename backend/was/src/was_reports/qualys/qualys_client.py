@@ -7,16 +7,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from functools import wraps
 import hashlib
 import logging
 import random
+import sys
 import time
-from typing import Any, Callable, TypeVar, cast
+from typing import Any, Callable, ParamSpec, TypeVar, cast
 from urllib.parse import urlsplit, urlunsplit
 
 # Third-Party Libraries
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
+from lxml import etree  # nosec B410
 import requests
 from was_reports.utils.capacity_telemetry import emit_metric
 from was_reports.utils.env import getenv
@@ -61,6 +64,42 @@ SAFE_RESPONSE_HEADERS = frozenset(
     }
 )
 OperationResult = TypeVar("OperationResult")
+CommandArguments = ParamSpec("CommandArguments")
+QUALYS_INVALID_CREDENTIALS_EXIT_CODE = 77
+
+
+class QualysInvalidCredentialsError(Exception):
+    """Stop the entire task when Qualys explicitly rejects the credentials."""
+
+    def __init__(self, *, creation_uncertain: bool = False) -> None:
+        """Preserve the reconciliation marker if an earlier create may have succeeded."""
+        message = (
+            "Qualys returned INVALID_CREDENTIALS. The Qualys API user credentials "
+            "are invalid. The password is likely expired or incorrect. Check the "
+            "credentials before attempting any further Qualys API tasks."
+        )
+        if creation_uncertain:
+            message += " Qualys report creation outcome is uncertain. Reconcile before retrying."
+        super().__init__(message)
+
+
+def qualys_command(
+    command: Callable[CommandArguments, int],
+) -> Callable[CommandArguments, int]:
+    """Report a credential rejection on stderr and signal the parent coordinator."""
+
+    @wraps(command)
+    def run_command(
+        *args: CommandArguments.args, **kwargs: CommandArguments.kwargs
+    ) -> int:
+        """Preserve all other command results and exceptions."""
+        try:
+            return command(*args, **kwargs)
+        except QualysInvalidCredentialsError as error:
+            sys.stderr.write(f"{error}\n")
+            return QUALYS_INVALID_CREDENTIALS_EXIT_CODE
+
+    return run_command
 
 
 def _environment_integer(name: str, default: int, minimum: int = 1) -> int:
@@ -180,6 +219,53 @@ class QualysRequest:
 def _xml_name(value: str) -> str:
     """Return a lowercase XML name without a namespace prefix."""
     return value.rsplit("}", 1)[-1].lower().replace("-", "_")
+
+
+class QualysResponseCheck:
+    """Inspect the QPS envelope without parsing a downloaded report or PDF."""
+
+    def __init__(self) -> None:
+        """Keep parser state across chunks, disabling DTD loading and expansion."""
+        self._parser = etree.XMLPullParser(
+            events=("start", "end"),
+            resolve_entities=False,
+            load_dtd=False,
+            no_network=True,
+        )
+
+    def feed(self, chunk: bytes | str) -> bool:
+        """Raise on rejection and return whether more envelope bytes are needed."""
+        if self._parser is None or not chunk:
+            return self._parser is not None
+        try:
+            for offset in range(0, len(chunk), 4096):
+                block = chunk[offset : offset + 4096]
+                self._parser.feed(
+                    block.encode("utf-8") if isinstance(block, str) else block
+                )
+                if self._finished():
+                    self._parser = None
+                    return False
+        except etree.XMLSyntaxError:
+            # Non-XML and malformed responses retain their existing handling.
+            self._parser = None
+        return self._parser is not None
+
+    def _finished(self) -> bool:
+        """Stop at the service code or an unrelated root, ignoring embedded findings."""
+        for event, element in self._parser.read_events():
+            parent = element.getparent()
+            name = _xml_name(element.tag)
+            if parent is None:
+                if name != "serviceresponse" or event == "end":
+                    return True
+            elif parent.getparent() is None and event == "end":
+                if name == "responsecode":
+                    if (element.text or "").strip() == "INVALID_CREDENTIALS":
+                        raise QualysInvalidCredentialsError() from None
+                    return True
+                element.clear()
+        return False
 
 
 def sanitized_qualys_payload(payload: str | None) -> str | None:
@@ -477,11 +563,15 @@ class QualysClient:
             outcome = "success"
             http_status = None
             try:
-                return self._request_once(qualys_request)
+                result = self._request_once(qualys_request)
+                QualysResponseCheck().feed(result)
+                return result
             except Exception as error:
                 outcome = type(error).__name__
                 response = getattr(error, "response", None)
                 http_status = getattr(response, "status_code", None)
+                if isinstance(error, requests.HTTPError) and response is not None:
+                    QualysResponseCheck().feed(response.content)
                 raise
             finally:
                 emit_metric(
@@ -504,6 +594,13 @@ class QualysClient:
                     sleep_function=self._sleep_function,
                     random_function=self._random_function,
                 )
+        except QualysInvalidCredentialsError:
+            LOGGER.error(
+                "Qualys %s rejected the API credentials.",
+                endpoint_label,
+                extra={"event": "qualys_request_failed"},
+            )
+            raise
         except OperationCancelledError:
             LOGGER.info(
                 "Qualys %s cancelled by operator after %.1f seconds.",

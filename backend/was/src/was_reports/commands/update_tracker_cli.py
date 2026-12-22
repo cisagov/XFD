@@ -10,7 +10,7 @@ from typing import List, Optional
 
 # Third-Party Libraries
 # First-Party Libraries
-from was_reports.qualys.qualys_client import create_qualys_client
+from was_reports.qualys.qualys_client import create_qualys_client, qualys_command
 from was_reports.tracker.qualys_scans import DEFAULT_TRACKER_LOOKBACK_DAYS
 from was_reports.tracker.service import refresh_daily_tracker
 from was_reports.utils.logging_config import configure_logging
@@ -125,6 +125,7 @@ def run_update_tracker(
             )
 
 
+@qualys_command
 def main(argv: Optional[List[str]] = None) -> int:
     """Run the WAS update tracker CLI."""
     configure_logging()

@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 from was_mailer.message import approved_analyst_recipients
 from was_reports.commands import capacity_test
 from was_reports.commands.batch_runner import configured_recent_scan_days_back
+from was_reports.qualys.qualys_client import qualys_command
 from was_reports.utils.database import connect
 from was_reports.utils.env import load_env_file, require_env
 
@@ -122,6 +123,7 @@ def guard_database(arguments):
         raise
 
 
+@qualys_command
 def main(argv=None):
     """Check configuration read-only, or explicitly apply the shared reporting run."""
     arguments = parse_args(argv)
