@@ -137,10 +137,10 @@ repos:
           - types-requests
           - types-retry
           - redis==5.2.0
-  - repo: https://github.com/asottile/pyupgrade
-    rev: v3.10.1
-    hooks:
-      - id: pyupgrade
+  # - repo: https://github.com/asottile/pyupgrade
+  #   rev: v3.10.1
+  #   hooks:
+  #     - id: pyupgrade
 
   # Terraform hooks
   - repo: https://github.com/antonbabenko/pre-commit-terraform

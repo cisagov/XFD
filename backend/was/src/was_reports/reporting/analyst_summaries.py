@@ -14,6 +14,10 @@ import math
 import statistics
 
 # Third-Party Libraries
+from was_mailer.bounced_email_handler import (  # re‑use the CSV helper
+    build_csv_for_recipients,
+    fetch_bounce_rows_for_batch,
+)
 from was_mailer.message import approved_analyst_recipients
 from was_mailer.ses_client import create_ses_client
 from was_reports.data.assignees import list_functional_test_recipient_emails_from_db
@@ -682,6 +686,7 @@ def _deliver(
     rows,
     dry_run,
     html_body=None,
+    bounce_csv_payload=None,
 ):
     """Claim once before SES; hold uncertain delivery permanently for review."""
     recipients = _recipients(override_recipients)
@@ -700,12 +705,22 @@ def _deliver(
     if html_body:
         message.add_alternative(html_body, subtype="html")
     if phase == "final":
+        # 1️⃣ Tracker‑CSV attachment
         message.add_attachment(
             summary_csv(rows).encode("utf-8"),
             maintype="text",
             subtype="csv",
             filename="WAS_batch_tracker.csv",
         )
+
+        # 2️⃣ Optional bounce‑CSV attachment
+        if bounce_csv_payload:
+            message.add_attachment(
+                bounce_csv_payload.encode("utf-8"),
+                maintype="text",
+                subtype="csv",
+                filename=f"bounce_report_{batch_id}.csv",
+            )
     if dry_run:
         return True
     prefix = "tracker" if phase == "tracker" else "final"
@@ -837,6 +852,13 @@ def send_batch_summary(
     dry_run=False,
     days_back=7,
 ):
+    """Pull bounce rows for this batch."""
+    bounced_rows = fetch_bounce_rows_for_batch(connect(), batch_id)
+    bounced_count_available = len({r[1] for r in bounced_rows})
+    bounce_csv_payload = build_csv_for_recipients(bounced_rows) if bounced_rows else ""
+
+    rows = _tracker_rows(batch_id=batch_id, days_back=days_back)
+
     """Send one aggregate outcome and only unresolved manual items in the body."""
     lineage = _batch_lineage(batch_id)
     attempts = _execute(
@@ -973,6 +995,7 @@ def send_batch_summary(
         ),
     )
     rate_available = finished and float(elapsed) > 0 and not continuation
+
     delivery_rows = (
         (
             "Accepted deliveries per minute",
@@ -991,6 +1014,12 @@ def send_batch_summary(
             _format_seconds(
                 sum(float(row[5]) for row in attempts if row[5] is not None)
             ),
+        ),
+        (
+            "Bounced emails (see attached CSV for details)",
+            ("Count: " + str(bounced_count_available))
+            if bounced_count_available
+            else "Not available",
         ),
     )
     manual_rows = [
@@ -1087,6 +1116,7 @@ def send_batch_summary(
         rows,
         dry_run,
         html_body=html_body,
+        bounce_csv_payload=bounce_csv_payload,
     )
 
 
