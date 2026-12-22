@@ -36,6 +36,7 @@ from home.models import (
     ShodanVulns,
     SubDomains,
     TopCvesShodan,
+    VwOrgsContactInfo,
 )
 from starlette.status import HTTP_403_FORBIDDEN
 
@@ -118,6 +119,28 @@ def organizations_demo_or_report_on(
             row.get("date_first_reported")
         )
     return rows
+
+
+@api_router.post(
+    "/org_contacts_by_cyhy_db_name",
+    dependencies=[Depends(verify_api_key)],
+    response_model=List[schemas.OrgContactResponse],
+    tags=["organizations"],
+)
+def org_contacts_by_cyhy_db_name(
+    data: schemas.OrgContactsByCyhyDbNameInput,
+    tokens: str = Depends(verify_api_key),  # noqa: B008
+):
+    """Return non-null DISTRO and TECHNICAL contacts for one organization."""
+    del tokens
+
+    return list(
+        VwOrgsContactInfo.objects.filter(
+            cyhy_db_name=data.cyhy_db_name,
+            email__isnull=False,
+            contact_type__in=["DISTRO", "TECHNICAL"],
+        ).values("email", "contact_type")
+    )
 
 
 @api_router.post(
@@ -486,6 +509,7 @@ def cred_breaches_by_name(
 # --- Shodan API endpoints --- #
 
 
+# TODO: Update from_cidr with CRASM-4820
 @api_router.get(
     "/query_shodan_ips/{org_uid}",
     dependencies=[Depends(verify_api_key)],
