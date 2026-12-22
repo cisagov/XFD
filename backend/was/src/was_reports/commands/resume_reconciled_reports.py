@@ -8,6 +8,8 @@ import sys
 from typing import Sequence, Union
 
 # Third-Party Libraries
+from psycopg2 import Error as PostgresError
+
 # First-Party Libraries
 from was_reports.commands.batch_runner import run_recent_scan_reports
 from was_reports.data.qualys_reconciliation import (
@@ -23,6 +25,7 @@ from was_reports.storage.s3_reports import S3_STORAGE
 from was_reports.utils.database import connect
 from was_reports.utils.env import getenv, require_env
 from was_reports.utils.logging_config import configure_logging, exception_details
+from was_reports.utils.operation_cancellation import raise_if_operation_cancelled
 
 LOGGER = logging.getLogger(__name__)
 
@@ -100,8 +103,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     the Qualys UI that no matching report exists — the generator retries from
     scratch with both Qualys status columns cleared.
 
-    Preview checks eligibility without changing any state. Apply atomically resets
-    each run, then drives end-to-end generation and customer email delivery.
+    Apply checks the entire selection before claiming each run immediately
+    before generation. An abort leaves later runs eligible for another preview.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -167,66 +170,59 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     source_email = require_env("WAS_EMAIL_SOURCE")
-    check_by_run_id: dict[int, RunCheck] = {check.run_id: check for check in checks}
-    claimed_pairs = []
-    claim_failures: list[tuple[int, str]] = []
-    for run_id in arguments.run_ids:
-        with closing(connect()) as conn:
-            try:
-                run_check = check_by_run_id[run_id]
+    generated_count = 0
+    sent_count = 0
+    failed_count = 0
+    for run_check in checks:
+        raise_if_operation_cancelled()
+        run_id = run_check.run_id
+        # Claiming clears the original recovery markers. Leave later runs
+        # untouched until this report has finished or failed normally.
+        try:
+            with closing(connect()) as conn:
                 if isinstance(run_check, FailedCreationRunCheck):
                     result = claim_failed_creation_run_reset(conn, run_id)
                 else:
                     result = claim_reconciled_run_reset(conn, run_id)
-            except Exception as error:
-                claim_failures.append((run_id, exception_details(error)))
-                continue
-        if result is None:
-            claim_failures.append(
-                (run_id, "state changed after preview; preview again before applying")
+        except (PostgresError, RuntimeError, ValueError, OSError) as error:
+            message = "Run {}: claim failed — {}.".format(
+                run_id, exception_details(error)
             )
-            continue
-        claimed_pairs.append(result)
-        message = "Run {}: claimed.".format(run_id)
-        print(message)
-        LOGGER.info("%s", message)
-    if claim_failures:
-        for failed_run_id, reason in claim_failures:
-            message = "Run {}: claim failed — {}.".format(failed_run_id, reason)
             print(message, file=sys.stderr)
             LOGGER.error("%s", message)
-        if claimed_pairs:
-            claimed_ids = ", ".join(
-                str(candidate.report_run_id) for candidate, _ in claimed_pairs
-            )
-            message = (
-                "Runs {} were already reset to running and will time out if not "
-                "re-processed. Preview again after the stale-run cleanup window "
-                "to retry them.".format(claimed_ids)
+            return 1
+        if result is None:
+            message = "Run {}: state changed after preview. Preview again before applying.".format(
+                run_id
             )
             print(message, file=sys.stderr)
             LOGGER.warning("%s", message)
-        return 1
-
-    summary = run_recent_scan_reports(
-        resource_root=arguments.resource_root,
-        python_executable=sys.executable,
-        output_directory=arguments.output_directory,
-        storage_mode=S3_STORAGE,
-        send_email=True,
-        source_email=source_email,
-        test_recipients=None,
-        include_manual=True,
-        continue_on_error=True,
-        retry_ready_emails=False,
-        pre_claimed_candidates=claimed_pairs,
-    )
+            return 1
+        message = "Run {}: claimed.".format(run_id)
+        print(message)
+        LOGGER.info("%s", message)
+        summary = run_recent_scan_reports(
+            resource_root=arguments.resource_root,
+            python_executable=sys.executable,
+            output_directory=arguments.output_directory,
+            storage_mode=S3_STORAGE,
+            send_email=True,
+            source_email=source_email,
+            test_recipients=None,
+            include_manual=True,
+            continue_on_error=True,
+            retry_ready_emails=False,
+            pre_claimed_candidates=[result],
+        )
+        generated_count += summary.generated
+        sent_count += summary.sent
+        failed_count += summary.failed
     message = "Resume completed: selected={}; generated={}; sent={}; failed={}.".format(
-        summary.candidates, summary.generated, summary.sent, summary.failed
+        len(checks), generated_count, sent_count, failed_count
     )
     print(message)
     LOGGER.info("%s", message)
-    return 1 if summary.failed else 0
+    return 1 if failed_count else 0
 
 
 if __name__ == "__main__":

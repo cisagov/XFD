@@ -531,34 +531,46 @@ def main(raw_arguments: Sequence[str] | None = None) -> int:
 
         source_email = require_env("WAS_EMAIL_SOURCE")
         succeeded = 0
-        for inspection in inspections:
-            succeeded += int(
-                recover_run(
-                    inspection,
-                    coordinator_connection,
-                    arguments,
-                    source_email,
-                    batch_id,
-                    override_recipients,
+        credential_error = None
+        try:
+            for inspection in inspections:
+                succeeded += int(
+                    recover_run(
+                        inspection,
+                        coordinator_connection,
+                        arguments,
+                        source_email,
+                        batch_id,
+                        override_recipients,
+                    )
                 )
-            )
-        remaining_active = active_operation_count(coordinator_connection)
-        coordinator_connection.rollback()
+        except QualysInvalidCredentialsError as error:
+            # A failed last claim leaves no running row for another preview.
+            # Stop generation and check for outstanding work under the lock.
+            credential_error = error
+
+        with preserve_credential_failure(credential_error):
+            remaining_active = active_operation_count(coordinator_connection)
+            coordinator_connection.rollback()
+            if remaining_active:
+                print(
+                    "Recovery retained {} active or uncertain operation(s); the batch was not finalized.".format(
+                        remaining_active
+                    ),
+                    file=sys.stderr,
+                )
+            else:
+                analyst_summaries.finish_batch(batch_id, outcome="failed")
+                analyst_summaries.send_batch_summary(
+                    batch_id,
+                    source_email=source_email,
+                    override_recipients=override_recipients,
+                    days_back=configured_recent_scan_days_back(),
+                )
+        if credential_error is not None:
+            raise credential_error
         if remaining_active:
-            print(
-                "Recovery retained {} active or uncertain operation(s); the batch was not finalized.".format(
-                    remaining_active
-                ),
-                file=sys.stderr,
-            )
             return 2
-        analyst_summaries.finish_batch(batch_id, outcome="failed")
-        analyst_summaries.send_batch_summary(
-            batch_id,
-            source_email=source_email,
-            override_recipients=override_recipients,
-            days_back=configured_recent_scan_days_back(),
-        )
         print(
             "Interrupted batch recovery completed: recovered={}; selected={}; batch outcome=failed.".format(
                 succeeded, len(inspections)

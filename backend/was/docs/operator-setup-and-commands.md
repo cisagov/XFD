@@ -370,6 +370,13 @@ When all operations are reconciled, it marks the interrupted batch `failed`
 and sends that batch's final summary once. A new production batch may start
 only after a fresh preview shows no active or uncertain operations.
 
+If Qualys returns `INVALID_CREDENTIALS` during generation, recovery stops
+before claiming another report and exits with code `77`. If the failed run
+was the last active operation, WAS marks the batch `failed` and sends the
+authorized final analyst summary. If active operations remain or the check
+fails, the batch stays open. Verify credentials and review the remaining
+operations before attempting recovery again.
+
 For a batch started by `recent-scan-batch-assignee-test`, both preview and
 applied recovery may be given the original approved test recipients:
 

@@ -17,7 +17,9 @@ from openpyxl import Workbook
 import psycopg2
 from psycopg2 import sql
 from requests.exceptions import ReadTimeout
-from was_reports.commands import capacity_test, reconcile_qualys_report
+from was_reports.commands import batch_runner, capacity_test, reconcile_qualys_report
+from was_reports.commands import recover_interrupted_batch as recovery
+from was_reports.commands import resume_reconciled_reports as resume
 from was_reports.data import (
     manual_recovery,
     report_runs,
@@ -26,8 +28,13 @@ from was_reports.data import (
 )
 from was_reports.data import daily_report_tracker as tracker
 from was_reports.qualys.qualys_admin import WebAppIdentity
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    QualysInvalidCredentialsError,
+)
 from was_reports.tracker import tracker_import, update_service
 from was_reports.tracker.models import TrackerItem
+from was_reports.utils import database
 
 
 @unittest.skipUnless(
@@ -229,12 +236,12 @@ class PostgresIntegrationTests(unittest.TestCase):
         connection.commit()
         return connection
 
-    def tracker_row(self, execution: str = "first") -> int:
+    def tracker_row(self, execution: str = "first", tag: str = "TEST") -> int:
         """Insert one stable execution fixture."""
         return tracker.insert_daily_report_tracker_row(
             conn=self.connection,
             row=tracker.DailyReportTrackerRow(
-                tag="TEST", data_pull_date=date.today(), scan_execution_key=execution
+                tag=tag, data_pull_date=date.today(), scan_execution_key=execution
             ),
         )
 
@@ -599,6 +606,159 @@ class PostgresIntegrationTests(unittest.TestCase):
         finally:
             writer_connection.close()
             recovery_connection.close()
+
+    def test_resume_rejection_preserves_unstarted_runs(self) -> None:
+        """Keep both direct and reconciled retries eligible after an earlier rejection."""
+        run_ids = []
+        for tag in ("TEST_FIRST", "TEST_DIRECT", "TEST_RECONCILED"):
+            tracker_id = self.tracker_row(tag, tag=tag)
+            run = report_runs.create_report_run(
+                "TEST",
+                None,
+                self.connection,
+                source_tracker_id=tracker_id,
+                report_target_tag=tag,
+            )
+            reconciled = tag == "TEST_RECONCILED"
+            with self.connection, self.connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE was_report_runs SET qualys_detail_report_status=%s, "
+                    "qualys_detail_report_id=%s WHERE id=%s",
+                    (
+                        "FINISHED" if reconciled else "CREATE_REQUESTED",
+                        "12345" if reconciled else None,
+                        run.id,
+                    ),
+                )
+            report_runs.fail_report_run(
+                run.id,
+                "QualysReportCreationUncertainError" if reconciled else "HTTPError",
+                self.connection,
+                generation_token=run.generation_token,
+            )
+            run_ids.append(run.id)
+
+        def unstarted_state():
+            """Compare the original leases, failure evidence and tracker notes."""
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT runs.*, tracker.report_scan_notes, tracker.digest_revision "
+                    "FROM was_report_runs runs JOIN was_daily_report_tracker tracker "
+                    "ON tracker.id = runs.source_tracker_id "
+                    "WHERE runs.id = ANY(%s) ORDER BY runs.id",
+                    (run_ids[1:],),
+                )
+                return cursor.fetchall()
+
+        before = unstarted_state()
+        with patch.object(resume, "connect", side_effect=self.connect), patch.object(
+            database, "connect", side_effect=self.connect
+        ), patch.object(resume, "configure_logging"), patch.object(
+            resume, "require_env", return_value="source@example.gov"
+        ), patch.object(
+            batch_runner,
+            "generate_report_output",
+            side_effect=QualysInvalidCredentialsError(),
+        ) as generate, patch.object(
+            batch_runner, "send_report_run_email"
+        ) as send:
+            status = resume.main(
+                [
+                    "--run-ids",
+                    ",".join(map(str, run_ids)),
+                    "--apply",
+                    "--confirm",
+                    resume.CONFIRMATION,
+                    "--send-email",
+                ]
+            )
+            self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+            generate.assert_called_once()
+            self.assertEqual(generate.call_args.kwargs["report_run_id"], run_ids[0])
+            send.assert_not_called()
+            self.assertEqual(unstarted_state(), before)
+            self.assertEqual(
+                resume.main(["--run-ids", ",".join(map(str, run_ids[1:]))]), 0
+            )
+
+    def test_interrupted_recovery_rejection_finalizes_only_last_claim(self) -> None:
+        """Keep recovery open for the next run and finalize once it also stops."""
+        batch_id = str(uuid4())
+        tracker_ids = [self.tracker_row(tag, tag=tag) for tag in ("TEST_A", "TEST_B")]
+        with self.connection, self.connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO was_batch_runs (batch_id, root_batch_id, started_at) "
+                "VALUES (%s, %s, NOW() - INTERVAL '2 hours')",
+                (batch_id, batch_id),
+            )
+            for tracker_id in tracker_ids:
+                cursor.execute(
+                    "INSERT INTO was_report_runs (source_tracker_id, stakeholder_tag, "
+                    "status, started_at, updated_at) VALUES (%s, 'TEST', 'running', "
+                    "NOW() - INTERVAL '90 minutes', NOW() - INTERVAL '1 hour')",
+                    (tracker_id,),
+                )
+        workload = recovery.RecoveryWorkload(
+            tuple(tracker_ids), "customer", "stored-customer"
+        )
+        settings = {
+            "WAS_DB_NAME": self.connection.info.dbname,
+            "WAS_DB_USERNAME": self.connection.info.user,
+            "WAS_EMAIL_SOURCE": "source@example.gov",
+        }
+        arguments = [
+            "--batch-id",
+            batch_id,
+            "--apply",
+            "--confirm",
+            recovery.RECOVERY_CONFIRMATION,
+            "--send-email",
+            "--send-final-summary",
+        ]
+        with patch.object(recovery, "connect", side_effect=self.connect), patch.object(
+            database, "connect", side_effect=self.connect
+        ), patch.object(
+            recovery.analyst_summaries, "connect", side_effect=self.connect
+        ), patch.object(
+            recovery, "configure_logging"
+        ), patch.object(
+            recovery, "require_env", side_effect=settings.__getitem__
+        ), patch.object(
+            recovery, "load_workload", return_value=workload
+        ), patch.object(
+            recovery, "load_qualys_credentials_from_environment"
+        ), patch.object(
+            recovery, "create_qualys_client"
+        ), patch.object(
+            recovery,
+            "generate_report_output",
+            side_effect=QualysInvalidCredentialsError(),
+        ) as generate, patch.object(
+            recovery, "send_report_run_email"
+        ) as send, patch.object(
+            recovery.analyst_summaries, "send_batch_summary"
+        ) as summary:
+            for remaining in (1, 0):
+                self.assertEqual(
+                    recovery.main(arguments), QUALYS_INVALID_CREDENTIALS_EXIT_CODE
+                )
+                self.assertEqual(
+                    recovery.active_operation_count(self.connection), remaining
+                )
+                with self.connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT outcome, finished_at IS NOT NULL FROM was_batch_runs "
+                        "WHERE batch_id=%s",
+                        (batch_id,),
+                    )
+                    self.assertEqual(
+                        cursor.fetchone(),
+                        (None, False) if remaining else ("failed", True),
+                    )
+                self.assertEqual(summary.call_count, 0 if remaining else 1)
+            self.assertEqual(generate.call_count, 2)
+            self.assertEqual(summary.call_args.args, (batch_id,))
+            send.assert_not_called()
 
     def test_credential_abort_preserves_interrupted_workload(self) -> None:
         """Defer finalization only for active claims within the saved workload."""

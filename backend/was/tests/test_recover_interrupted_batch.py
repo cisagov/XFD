@@ -19,7 +19,10 @@ from requests.exceptions import HTTPError
 # First-Party Libraries
 from was_reports.commands import recover_interrupted_batch as recovery
 from was_reports.data.report_runs import InterruptedReportRun, ReportRun
-from was_reports.qualys.qualys_client import QualysInvalidCredentialsError
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    QualysInvalidCredentialsError,
+)
 
 
 def test_recipient_scope(address: str) -> str:
@@ -497,6 +500,63 @@ class InterruptedBatchRecoveryTests(unittest.TestCase):
         self.assertIs(caught.exception, generate.side_effect)
         self.assertEqual(attempt.call_count, 2)
         send.assert_not_called()
+
+    def test_rejection_preserved_if_active_operations_cannot_be_verified(self) -> None:
+        """Keep the batch open and propagate exit 77 on an inconclusive count."""
+        inspection = recovery.QualysInspection(
+            interrupted_report_run(), "FINISHED", None, ()
+        )
+        self.enterContext(patch.object(recovery, "configure_logging"))
+        self.enterContext(patch.object(recovery, "acquire_coordinator_lock"))
+        self.enterContext(patch.object(recovery, "list_interrupted_report_runs"))
+        self.enterContext(
+            patch.object(recovery, "require_env", return_value="source@example.gov")
+        )
+        self.enterContext(
+            patch.object(
+                recovery,
+                "load_workload",
+                return_value=recovery.RecoveryWorkload(
+                    (101,), "customer", "stored-customer"
+                ),
+            )
+        )
+        self.enterContext(
+            patch.object(recovery, "inspect_qualys_reports", return_value=[inspection])
+        )
+        self.enterContext(
+            patch.object(
+                recovery, "recover_run", side_effect=QualysInvalidCredentialsError()
+            )
+        )
+        count = self.enterContext(
+            patch.object(
+                recovery,
+                "active_operation_count",
+                side_effect=RuntimeError("Connection lost"),
+            )
+        )
+        finish = self.enterContext(
+            patch.object(recovery.analyst_summaries, "finish_batch")
+        )
+        summary = self.enterContext(
+            patch.object(recovery.analyst_summaries, "send_batch_summary")
+        )
+        status = recovery.main(
+            [
+                "--batch-id",
+                "0d039ae2-f152-481f-9f15-e89943cfc63b",
+                "--apply",
+                "--confirm",
+                recovery.RECOVERY_CONFIRMATION,
+                "--send-email",
+                "--send-final-summary",
+            ]
+        )
+        self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        count.assert_called_once()
+        finish.assert_not_called()
+        summary.assert_not_called()
 
     def test_main_applied_test_recovery_preserves_recipient_override(self) -> None:
         """Send recovered reports and the final summary only to test recipients."""
