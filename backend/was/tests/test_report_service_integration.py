@@ -104,7 +104,7 @@ class TestModelBuilder:
         # Should have 6 CSV attachments
         assert len(model.attachments) == 6
         assert model.attachments[0].title == "Findings List"
-        assert model.attachments[1].title == "Vulns by Webapp and Severity"
+        assert model.attachments[1].title == "Vulnerabilities by Webapp and Severity"
 
     def test_build_report_model_no_detail_pdf_when_empty(
         self, sample_template_data, sample_output_dir

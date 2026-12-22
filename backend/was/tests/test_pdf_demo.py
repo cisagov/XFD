@@ -33,43 +33,43 @@ def test_generate_sample_pdf():
     report_date = "15 Dec 2026"
     name_width = compute_name_width_cm(org_name)
 
-    # Create sample attachments
+    # Create sample attachments (matching legacy verbiage)
     sample_attachments = [
         Attachment(
             title="Findings List",
             filename="vulnerability-list-DHS.csv",
             file_path=asset_dir / "assets" / "owasp_graph.png",
-            description="Complete list of all findings with details",
+            description="Detailed breakdown of all vulnerabilities, including payloads, recommended solutions, and other detection data.",
         ),
         Attachment(
-            title="Vulns by Webapp and Severity",
+            title="Vulnerabilities by Webapp and Severity",
             filename="vulns-by-webapp-DHS.csv",
             file_path=asset_dir / "assets" / "owasp_graph.png",
-            description="Vulnerability counts by application and severity level",
+            description="Provides a count of vulnerabilities per web application.",
         ),
         Attachment(
             title="Links Crawled",
             filename="links-crawled-DHS.csv",
             file_path=asset_dir / "assets" / "owasp_graph.png",
-            description="All URLs discovered during scanning",
+            description="List of which links were found during the discovery process.",
         ),
         Attachment(
             title="Links Rejected",
             filename="rejected-links-DHS.csv",
             file_path=asset_dir / "assets" / "owasp_graph.png",
-            description="URLs rejected during scanning",
+            description="List of which links were rejected during the discovery process.",
         ),
         Attachment(
-            title="SSN, Credit Cards, and Emails",
+            title="Social Security, Credit Cards, and Emails",
             filename="ssn-and-cc-found-DHS.csv",
             file_path=asset_dir / "assets" / "owasp_graph.png",
-            description="Sensitive data findings (if any)",
+            description="List of credit card patterns, social security patterns, and email addresses found on webpages.",
         ),
         Attachment(
             title="Information Gathered List",
             filename="information-gathered-list-DHS.csv",
             file_path=asset_dir / "assets" / "owasp_graph.png",
-            description="Non-vulnerability information discovered",
+            description="Detailed breakdown of all informational findings.",
         ),
     ]
 
@@ -78,7 +78,7 @@ def test_generate_sample_pdf():
         title="Details PDF",
         filename="details-DHS.pdf",
         file_path=asset_dir / "assets" / "owasp_graph.png",
-        description="Full vulnerability details from Qualys",
+        description="Graphical PDF version of Attachment 1: Findings List",
     )
 
     # Create model with sample data

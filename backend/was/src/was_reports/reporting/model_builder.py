@@ -78,7 +78,7 @@ def build_report_model(
                 title="Findings List",
                 filename=template_data["DetailsCSV"],
                 file_path=output_directory / template_data["DetailsCSV"],
-                description="Complete list of all findings with details",
+                description="Detailed breakdown of all vulnerabilities, including payloads, recommended solutions, and other detection data.",
             )
         )
 
@@ -86,10 +86,10 @@ def build_report_model(
     if "VulnCSV" in template_data and template_data["VulnCSV"]:
         attachments.append(
             Attachment(
-                title="Vulns by Webapp and Severity",
+                title="Vulnerabilities by Webapp and Severity",
                 filename=template_data["VulnCSV"],
                 file_path=output_directory / template_data["VulnCSV"],
-                description="Vulnerability counts by application and severity level",
+                description="Provides a count of vulnerabilities per web application.",
             )
         )
 
@@ -100,7 +100,7 @@ def build_report_model(
                 title="Links Crawled",
                 filename=template_data["LinksCrawled"],
                 file_path=output_directory / template_data["LinksCrawled"],
-                description="All URLs discovered during scanning",
+                description="List of which links were found during the discovery process.",
             )
         )
 
@@ -111,7 +111,7 @@ def build_report_model(
                 title="Links Rejected",
                 filename=template_data["LinksRejected"],
                 file_path=output_directory / template_data["LinksRejected"],
-                description="URLs rejected during scanning",
+                description="List of which links were rejected during the discovery process.",
             )
         )
 
@@ -119,10 +119,10 @@ def build_report_model(
     if "EmailsFound" in template_data and template_data["EmailsFound"]:
         attachments.append(
             Attachment(
-                title="SSN, Credit Cards, and Emails",
+                title="Social Security, Credit Cards, and Emails",
                 filename=template_data["EmailsFound"],
                 file_path=output_directory / template_data["EmailsFound"],
-                description="Sensitive data findings (if any)",
+                description="List of credit card patterns, social security patterns, and email addresses found on webpages.",
             )
         )
 
@@ -133,9 +133,19 @@ def build_report_model(
                 title="Information Gathered List",
                 filename=template_data["InfoCSV"],
                 file_path=output_directory / template_data["InfoCSV"],
-                description="Non-vulnerability information discovered",
+                description="Detailed breakdown of all informational findings.",
             )
         )
+
+    # Static attachment 7: Frequently Asked Questions (always included)
+    attachments.append(
+        Attachment(
+            title="Frequently Asked Questions",
+            filename="CISA-WAS-FAQ.pdf",
+            file_path=asset_directory / "assets" / "CISA-WAS-FAQ.pdf",
+            description="List of frequently asked questions and answers about the WAS service.",
+        )
+    )
 
     # Conditional: Details PDF
     # Check if PdfFile field contains content (non-empty LaTeX block)
@@ -150,7 +160,7 @@ def build_report_model(
                 title="Details PDF",
                 filename="details.pdf",
                 file_path=output_directory / "details.pdf",
-                description="Full vulnerability details from Qualys",
+                description="Graphical PDF version of Attachment 1: Findings List",
             )
 
     # Build and return model
