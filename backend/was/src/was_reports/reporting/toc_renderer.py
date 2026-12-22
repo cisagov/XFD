@@ -4,10 +4,18 @@
 from pathlib import Path
 
 # Third-Party Libraries
+from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
-from reportlab.platypus import Image, NextPageTemplate, PageBreak, Paragraph, Spacer, Table, TableStyle
-from reportlab.lib import colors
+from reportlab.platypus import (
+    Image,
+    NextPageTemplate,
+    PageBreak,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
 from was_reports.reporting import report_styles as styles
 from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import WasReportModel
@@ -22,7 +30,9 @@ TOC_ENTRIES = [
 ]
 
 
-def render_toc_page(story: list, model: WasReportModel, asset_directory: Path = None) -> None:
+def render_toc_page(
+    story: list, model: WasReportModel, asset_directory: Path = None
+) -> None:
     """
     Render the table of contents page.
 
@@ -89,23 +99,29 @@ def render_toc_page(story: list, model: WasReportModel, asset_directory: Path = 
     toc_data = []
     for entry_title, entry_anchor in TOC_ENTRIES:
         page_num = section_pages.get(entry_title, "")
-        toc_data.append([
-            Paragraph(entry_title, toc_entry_style),
-            Paragraph(str(page_num), toc_page_style)
-        ])
+        toc_data.append(
+            [
+                Paragraph(entry_title, toc_entry_style),
+                Paragraph(str(page_num), toc_page_style),
+            ]
+        )
 
     # Create table with TOC entries
     toc_table = Table(
         toc_data,
         colWidths=[5.0 * inch, 0.75 * inch],
     )
-    toc_table.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING", (0, 0), (0, -1), 0.25 * inch),
-        ("RIGHTPADDING", (1, 0), (1, -1), 0),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 0.1 * inch),
-        ("TOPPADDING", (0, 0), (-1, -1), 0.1 * inch),
-    ]))
+    toc_table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (0, -1), 0.25 * inch),
+                ("RIGHTPADDING", (1, 0), (1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0.1 * inch),
+                ("TOPPADDING", (0, 0), (-1, -1), 0.1 * inch),
+            ]
+        )
+    )
     story.append(toc_table)
 
     # Add spacing before page break

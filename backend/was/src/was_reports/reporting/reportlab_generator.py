@@ -85,20 +85,29 @@ def _draw_toc_logo(canvas, asset_directory: Path) -> None:
     """Draw CISA logo at top-left corner of TOC page."""
     logo_path = asset_directory / "assets" / "CISA_Logo.png"
     if logo_path.exists():
+        # Third-Party Libraries
         from reportlab.platypus import Image as RLImage
+
         # Draw logo at top-left corner (0.5 inches from edges)
         logo_width = 1.0 * inch
         logo_height = 1.0 * inch
         x = 0.5 * inch
         y = PAGE_HEIGHT - logo_height - 0.5 * inch
-        canvas.drawImage(str(logo_path), x, y, width=logo_width, height=logo_height, preserveAspectRatio=True)
+        canvas.drawImage(
+            str(logo_path),
+            x,
+            y,
+            width=logo_width,
+            height=logo_height,
+            preserveAspectRatio=True,
+        )
 
 
 def _on_toc_page(canvas, doc) -> None:
     """Render TOC page number and background (overlay deferred to phase 4)."""
     # Draw CISA logo at top-left (requires asset_directory)
     # Note: asset_directory is set in WasDocTemplate during __init__
-    if hasattr(doc, 'asset_directory'):
+    if hasattr(doc, "asset_directory"):
         _draw_toc_logo(canvas, doc.asset_directory)
     _draw_page_number(canvas, doc)
 
@@ -118,13 +127,13 @@ class WasDocTemplate(BaseDocTemplate):
         title: str = "WAS Report",
         author: str = "CISA",
         subject: str = "Web Application Security Assessment Report",
-        **kwargs
+        **kwargs,
     ):
         self.asset_directory = asset_directory
         # Add PDF metadata
-        kwargs.setdefault('title', title)
-        kwargs.setdefault('author', author)
-        kwargs.setdefault('subject', subject)
+        kwargs.setdefault("title", title)
+        kwargs.setdefault("author", author)
+        kwargs.setdefault("subject", subject)
         BaseDocTemplate.__init__(self, filename, **kwargs)
         self.pagesize = letter
         self._build_page_templates()

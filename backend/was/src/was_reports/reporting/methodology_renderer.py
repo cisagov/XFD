@@ -241,7 +241,9 @@ def render_methodology_section(story: list, model: WasReportModel) -> None:
         textColor=gen.TABLE_TEXT,
         alignment=1,  # Center alignment
     )
-    table_caption = Paragraph("<i>Table 1: Vulnerability Severity Level Reference</i>", table_caption_style)
+    table_caption = Paragraph(
+        "<i>Table 1: Vulnerability Severity Level Reference</i>", table_caption_style
+    )
     story.append(table_caption)
 
     # Add spacing after table

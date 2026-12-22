@@ -147,9 +147,9 @@ def render_intro_section(story: list, model: WasReportModel) -> None:
     item3_bullets = [
         "We've provided a list of <b>Frequently Asked Questions</b> in the <b>Attachments</b> section for your convenience.",
         "For any account modifications, such as changing POCs, Tech/Distro email addresses, or updating assets in scanning scope:",
-        "&nbsp;&nbsp;&nbsp;&nbsp;– Please have a <b>Technical Point of Contact</b> reach out to <a href=\"mailto:vulnerability@mail.cisa.dhs.gov\" color=\"blue\">vulnerability@mail.cisa.dhs.gov</a>.",
-        "&nbsp;&nbsp;&nbsp;&nbsp;– Any service or report questions can also be submitted through <a href=\"mailto:vulnerability@mail.cisa.dhs.gov\" color=\"blue\">vulnerability@mail.cisa.dhs.gov</a>.",
-        "The CISA source IP addresses for WAS scanning can be found at <a href=\"https://rules.ncats.cyber.dhs.gov/was.txt\" color=\"blue\">https://rules.ncats.cyber.dhs.gov/was.txt</a>.",
+        '&nbsp;&nbsp;&nbsp;&nbsp;– Please have a <b>Technical Point of Contact</b> reach out to <a href="mailto:vulnerability@mail.cisa.dhs.gov" color="blue">vulnerability@mail.cisa.dhs.gov</a>.',
+        '&nbsp;&nbsp;&nbsp;&nbsp;– Any service or report questions can also be submitted through <a href="mailto:vulnerability@mail.cisa.dhs.gov" color="blue">vulnerability@mail.cisa.dhs.gov</a>.',
+        'The CISA source IP addresses for WAS scanning can be found at <a href="https://rules.ncats.cyber.dhs.gov/was.txt" color="blue">https://rules.ncats.cyber.dhs.gov/was.txt</a>.',
     ]
 
     for bullet in item3_bullets:

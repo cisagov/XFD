@@ -11,7 +11,7 @@ from pathlib import Path
 import tempfile
 
 # Third-Party Libraries
-from was_reports.reporting import reportlab_generator, attachments_embedder
+from was_reports.reporting import attachments_embedder, reportlab_generator
 from was_reports.reporting.report_model import (
     Attachment,
     ChartPaths,
@@ -98,11 +98,17 @@ def test_generate_sample_pdf():
     faq_path = demo_files_dir / "7-CISA-WAS-FAQ.pdf"
     if not faq_path.exists():
         # Create a minimal valid PDF
+        # Third-Party Libraries
         from reportlab.pdfgen import canvas
+
         c = canvas.Canvas(str(faq_path))
         c.drawString(50, 750, "CISA Web Application Scanning - FAQ")
         c.drawString(50, 720, "Q: What is WAS?")
-        c.drawString(70, 700, "A: Web Application Scanning is a vulnerability assessment service.")
+        c.drawString(
+            70,
+            700,
+            "A: Web Application Scanning is a vulnerability assessment service.",
+        )
         c.save()
 
     sample_faq = Attachment(
@@ -116,7 +122,9 @@ def test_generate_sample_pdf():
     details_path = demo_files_dir / "8-details-DHS.pdf"
     if not details_path.exists():
         # Create a minimal valid PDF
+        # Third-Party Libraries
         from reportlab.pdfgen import canvas
+
         c = canvas.Canvas(str(details_path))
         c.drawString(50, 750, "Findings List - Details PDF")
         c.drawString(50, 720, "Graphical representation of Attachment 1")

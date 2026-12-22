@@ -139,4 +139,3 @@ def render_attachments_section(story: list, model: WasReportModel) -> None:
             item_text_style,
         )
         story.append(detail_filename)
-

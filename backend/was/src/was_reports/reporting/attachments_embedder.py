@@ -115,7 +115,9 @@ def embed_attachments_in_pdf(pdf_path: Path, model: WasReportModel) -> Path:
     return pdf_path
 
 
-def _add_file_attachment_annotations(pdf, attachment_filenames: list, page_index: int = -1) -> None:
+def _add_file_attachment_annotations(
+    pdf, attachment_filenames: list, page_index: int = -1
+) -> None:
     """
     Add clickable file attachment annotations to a PDF page.
 
@@ -144,8 +146,10 @@ def _add_file_attachment_annotations(pdf, attachment_filenames: list, page_index
         # Place annotations on left margin, aligned with each filename
         # Each attachment entry contains: title (~20pt) + description (~20pt) + filename (~20pt) + spacer (~11pt) = ~71pt
         x_position = 54  # ~0.75 inches from left edge (54 points)
-        y_start = page_height - 285   # Start at first filename (approximately 3.96 inches from top)
-        y_spacing = 71                # ~1 inch between annotations (71 points) = entry height
+        y_start = (
+            page_height - 285
+        )  # Start at first filename (approximately 3.96 inches from top)
+        y_spacing = 71  # ~1 inch between annotations (71 points) = entry height
 
         for idx, filename in enumerate(attachment_filenames):
             y_position = y_start - (idx * y_spacing)

@@ -10,7 +10,9 @@ from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import WasReportModel
 
 
-def render_reportcard_section(story: list, model: WasReportModel, asset_directory=None) -> None:
+def render_reportcard_section(
+    story: list, model: WasReportModel, asset_directory=None
+) -> None:
     """
     Render the report card section with metrics and charts.
 
@@ -72,9 +74,7 @@ def render_reportcard_section(story: list, model: WasReportModel, asset_director
             story.append(severity_img)
             story.append(Spacer(1, 0.15 * inch))
         except Exception as e:
-            story.append(
-                Paragraph(f"[Severity chart unavailable: {e}]", heading_style)
-            )
+            story.append(Paragraph(f"[Severity chart unavailable: {e}]", heading_style))
             story.append(Spacer(1, 0.15 * inch))
 
     if charts.owasp_graph.exists():
@@ -92,9 +92,7 @@ def render_reportcard_section(story: list, model: WasReportModel, asset_director
             story.append(owasp_img)
             story.append(Spacer(1, 0.2 * inch))
         except Exception as e:
-            story.append(
-                Paragraph(f"[OWASP chart unavailable: {e}]", heading_style)
-            )
+            story.append(Paragraph(f"[OWASP chart unavailable: {e}]", heading_style))
             story.append(Spacer(1, 0.2 * inch))
 
 
@@ -141,12 +139,16 @@ def _create_report_card_layout(story, card_data, asset_directory=None) -> None:
     left_panel = _create_left_panel(card_data, metric_label_style, metric_value_style)
 
     # Right panel - HIGH LEVEL FINDINGS (white background with 2x2 grid)
-    right_panel = _create_right_panel(card_data, findings_label_style, findings_value_style)
+    right_panel = _create_right_panel(
+        card_data, findings_label_style, findings_value_style
+    )
 
     # Add CISA logo image if available
     logo_img = None
     if asset_directory:
+        # Standard Python Libraries
         from pathlib import Path
+
         logo_path = Path(asset_directory) / "assets" / "CISA_Logo.png"
         if logo_path.exists():
             logo_img = Image(str(logo_path), width=0.6 * inch, height=0.6 * inch)
