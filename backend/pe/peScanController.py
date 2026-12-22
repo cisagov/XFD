@@ -48,6 +48,7 @@ from urllib.parse import urlparse
 
 # Third-Party Libraries
 import boto3
+from botocore.exceptions import ClientError
 
 # Local Libraries
 from pe.worker_key_planner import (
@@ -63,6 +64,27 @@ LOGGER.setLevel(logging.INFO)
 
 # Match XFD scan queues: dnstwist and other PE scans can run for hours.
 VISIBILITY_TIMEOUT_SECONDS = 18000
+
+# AWS Fargate RunTask API allows a maximum of 10 tasks per call.
+# Requests exceeding this limit are chunked into batches.
+MAX_TASKS_PER_CALL = 10
+
+# Retry settings for transient ECS/Fargate errors (throttling, capacity).
+MAX_RETRIES_PER_BATCH = 3
+RETRY_BASE_DELAY_SECONDS = 2
+
+# ECS error codes that are safe to retry (transient / throttling).
+RETRYABLE_ECS_ERROR_CODES = frozenset(
+    {
+        "Throttling",
+        "ThrottlingException",
+        "RequestThrottled",
+        "RequestThrottledException",
+        "TooManyRequestsException",
+        "ServiceQuotaExceededException",
+        "CapacityError",
+    }
+)
 
 SCAN_CATALOG = {
     "db_backup": {"scan": "db_backup", "count": 1},
@@ -433,11 +455,12 @@ def start_fargate_tasks(
             # db_backup needs extra storage for backup files
             overrides["ephemeralStorage"] = {"sizeInGiB": 50}
 
-        # AWS Fargate RunTask API allows a maximum of 10 tasks per call.
-        # Chunk the request into batches of at most 10 to support higher counts.
-        MAX_TASKS_PER_CALL = 10
+        # Chunk the request into batches of at most MAX_TASKS_PER_CALL to work
+        # around the AWS Fargate RunTask API limit of 10 tasks per invocation.
         remaining = count
         task_count = 0
+        started_task_arns: list[str] = []
+
         while remaining > 0:
             batch = min(remaining, MAX_TASKS_PER_CALL)
             LOGGER.info(
@@ -447,27 +470,85 @@ def start_fargate_tasks(
                 task_count + batch,
                 count,
             )
-            response = ecs_client.run_task(
-                cluster=cluster,
-                taskDefinition=task_definition,
-                networkConfiguration={
-                    "awsvpcConfiguration": {
-                        "assignPublicIp": "ENABLED",
-                        "securityGroups": [security_group],
-                        "subnets": [subnet],
-                    }
-                },
-                platformVersion="1.4.0",
-                launchType="FARGATE",
-                count=batch,
-                overrides=overrides,
-            )
+
+            # Retry transient / throttling errors with exponential backoff.
+            response = None
+            for attempt in range(1, MAX_RETRIES_PER_BATCH + 1):
+                try:
+                    response = ecs_client.run_task(
+                        cluster=cluster,
+                        taskDefinition=task_definition,
+                        networkConfiguration={
+                            "awsvpcConfiguration": {
+                                "assignPublicIp": "ENABLED",
+                                "securityGroups": [security_group],
+                                "subnets": [subnet],
+                            }
+                        },
+                        platformVersion="1.4.0",
+                        launchType="FARGATE",
+                        count=batch,
+                        overrides=overrides,
+                    )
+                    break
+                except ClientError as exc:
+                    error_code = exc.response.get("Error", {}).get("Code", "")
+                    if (
+                        error_code in RETRYABLE_ECS_ERROR_CODES
+                        and attempt < MAX_RETRIES_PER_BATCH
+                    ):
+                        delay = RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1))
+                        LOGGER.warning(
+                            "ECS run_task returned retryable error %s for %s "
+                            "(attempt %d/%d); retrying in %ds",
+                            error_code,
+                            scan_name,
+                            attempt,
+                            MAX_RETRIES_PER_BATCH,
+                            delay,
+                        )
+                        time.sleep(delay)
+                    else:
+                        raise RuntimeError(
+                            "ECS run_task failed for {} after {} attempt(s): {}"
+                            " (started tasks so far: {})".format(
+                                scan_name, attempt, exc, started_task_arns or "none"
+                            )
+                        ) from exc
+
+            if response is None:
+                # Should not happen, but guard against it.
+                raise RuntimeError(
+                    "ECS run_task returned no response for {} "
+                    "(started tasks so far: {})".format(
+                        scan_name, started_task_arns or "none"
+                    )
+                )
+
             failures = response.get("failures", [])
+            tasks = response.get("tasks", [])
+
+            # Validate that ECS returned the expected number of tasks.
+            if len(tasks) < batch:
+                LOGGER.warning(
+                    "ECS returned %d task(s) for %s but %d were requested "
+                    "(%d failures reported)",
+                    len(tasks),
+                    scan_name,
+                    batch,
+                    len(failures),
+                )
+
             if failures:
                 raise RuntimeError(
-                    "Failed to start tasks for {}: {}".format(scan_name, failures)
+                    "Failed to start tasks for {}: {} "
+                    "(started tasks so far: {})".format(
+                        scan_name, failures, started_task_arns or "none"
+                    )
                 )
-            task_count += len(response.get("tasks", []))
+
+            started_task_arns.extend(t["taskArn"] for t in tasks if "taskArn" in t)
+            task_count += len(tasks)
             remaining -= batch
 
         started[scan_name] = task_count
