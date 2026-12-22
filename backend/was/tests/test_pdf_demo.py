@@ -16,7 +16,9 @@ from was_reports.reporting.report_model import (
     Attachment,
     ChartPaths,
     CoverPageData,
+    OWASPCategoryBreakdown,
     ReportCardData,
+    SeverityData,
     WasReportModel,
     compute_name_width_cm,
 )
@@ -137,6 +139,114 @@ def test_generate_sample_pdf():
         description="Graphical PDF version of Attachment 1: Findings List",
     )
 
+    # Sample severity data (Age and Severity table)
+    sample_severity_data = SeverityData(
+        level1_count=80,      # Minimal
+        level2_count=10,      # Medium
+        level3_count=32,      # Serious
+        level4_count=3,       # Critical
+        level5_count=96,      # Urgent
+        level1_max_age_days=1420,
+        level2_max_age_days=1420,
+        level3_max_age_days=1420,
+        level4_max_age_days=1420,
+        level5_max_age_days=1420,
+    )
+
+    # Sample OWASP breakdown data (OWASP Top 10 table)
+    sample_owasp_breakdown = [
+        OWASPCategoryBreakdown(
+            code="A1",
+            name="Broken Access Control",
+            level1_count=5,
+            level2_count=12,
+            level3_count=3,
+            level4_count=0,
+            level5_count=8,
+        ),
+        OWASPCategoryBreakdown(
+            code="A2",
+            name="Cryptographic Failures",
+            level1_count=0,
+            level2_count=0,
+            level3_count=0,
+            level4_count=2,
+            level5_count=12,
+        ),
+        OWASPCategoryBreakdown(
+            code="A3",
+            name="Injection",
+            level1_count=2,
+            level2_count=8,
+            level3_count=15,
+            level4_count=1,
+            level5_count=45,
+        ),
+        OWASPCategoryBreakdown(
+            code="A4",
+            name="Insecure Design",
+            level1_count=3,
+            level2_count=2,
+            level3_count=1,
+            level4_count=0,
+            level5_count=5,
+        ),
+        OWASPCategoryBreakdown(
+            code="A5",
+            name="Security Misconfiguration",
+            level1_count=20,
+            level2_count=0,
+            level3_count=0,
+            level4_count=0,
+            level5_count=0,
+        ),
+        OWASPCategoryBreakdown(
+            code="A6",
+            name="Vulnerable and Outdated Components",
+            level1_count=15,
+            level2_count=0,
+            level3_count=10,
+            level4_count=0,
+            level5_count=10,
+        ),
+        OWASPCategoryBreakdown(
+            code="A7",
+            name="Identification and Authentication Failures",
+            level1_count=10,
+            level2_count=0,
+            level3_count=3,
+            level4_count=0,
+            level5_count=12,
+        ),
+        OWASPCategoryBreakdown(
+            code="A8",
+            name="Software and Data Integrity Failures",
+            level1_count=5,
+            level2_count=0,
+            level3_count=0,
+            level4_count=0,
+            level5_count=4,
+        ),
+        OWASPCategoryBreakdown(
+            code="A9",
+            name="Security Logging and Monitoring Failures",
+            level1_count=20,
+            level2_count=0,
+            level3_count=0,
+            level4_count=0,
+            level5_count=0,
+        ),
+        OWASPCategoryBreakdown(
+            code="A10",
+            name="Server-Side Request Forgery (SSRF)",
+            level1_count=0,
+            level2_count=0,
+            level3_count=0,
+            level4_count=0,
+            level5_count=4,
+        ),
+    ]
+
     # Create model with sample data
     model = WasReportModel(
         cover=CoverPageData(
@@ -160,6 +270,8 @@ def test_generate_sample_pdf():
         ),
         attachments=sample_attachments + [sample_faq],
         detail_pdf=sample_detail_pdf,
+        severity_data=sample_severity_data,
+        owasp_breakdown=sample_owasp_breakdown,
         asset_dir=asset_dir,
     )
 

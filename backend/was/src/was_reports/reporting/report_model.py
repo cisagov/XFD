@@ -29,6 +29,35 @@ class ReportCardData:
 
 
 @dataclass(frozen=True)
+class SeverityData:
+    """Severity level breakdown for report card age and severity table."""
+
+    level1_count: int  # Minimal
+    level2_count: int  # Medium
+    level3_count: int  # Serious
+    level4_count: int  # Critical
+    level5_count: int  # Urgent
+    level1_max_age_days: int
+    level2_max_age_days: int
+    level3_max_age_days: int
+    level4_max_age_days: int
+    level5_max_age_days: int
+
+
+@dataclass(frozen=True)
+class OWASPCategoryBreakdown:
+    """One OWASP Top 10 category with severity distribution."""
+
+    code: str  # e.g., "A1"
+    name: str  # e.g., "Broken Access Control"
+    level1_count: int
+    level2_count: int
+    level3_count: int
+    level4_count: int
+    level5_count: int
+
+
+@dataclass(frozen=True)
 class ChartPaths:
     """Paths to pre-rendered chart PNG images."""
 
@@ -55,6 +84,8 @@ class WasReportModel:
     charts: ChartPaths
     attachments: list[Attachment] = field(default_factory=list)
     detail_pdf: Optional[Attachment] = None
+    severity_data: Optional[SeverityData] = None
+    owasp_breakdown: list[OWASPCategoryBreakdown] = field(default_factory=list)
     asset_dir: Path = field(default_factory=lambda: Path("."))
 
 

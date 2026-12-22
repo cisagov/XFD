@@ -7,7 +7,11 @@ from reportlab.lib.units import inch
 from reportlab.platypus import Image, Paragraph, Spacer, Table, TableStyle
 from was_reports.reporting import report_styles as styles
 from was_reports.reporting import reportlab_generator as gen
-from was_reports.reporting.report_model import WasReportModel
+from was_reports.reporting.report_model import (
+    OWASPCategoryBreakdown,
+    SeverityData,
+    WasReportModel,
+)
 
 
 def render_reportcard_section(
@@ -60,12 +64,31 @@ def render_reportcard_section(
 
     story.append(Spacer(1, 0.2 * inch))
 
-    # Add charts if they exist
-    if charts.severity_table.exists():
-        severity_heading = Paragraph("Severity Distribution", heading_style)
-        story.append(severity_heading)
-        story.append(Spacer(1, 0.1 * inch))
+    # Add severity and OWASP data tables if data is available
+    if model.severity_data:
+        severity_table_heading = Paragraph(
+            "Vulnerabilities: Age and Severity", heading_style
+        )
+        story.append(severity_table_heading)
+        story.append(Spacer(1, 0.08 * inch))
 
+        severity_table = _create_severity_table(model.severity_data)
+        story.append(severity_table)
+        story.append(Spacer(1, 0.15 * inch))
+
+    if model.owasp_breakdown:
+        owasp_table_heading = Paragraph(
+            "Vulnerabilities: OWASP Top 10", heading_style
+        )
+        story.append(owasp_table_heading)
+        story.append(Spacer(1, 0.08 * inch))
+
+        owasp_table = _create_owasp_table(model.owasp_breakdown)
+        story.append(owasp_table)
+        story.append(Spacer(1, 0.15 * inch))
+
+    # Add charts if they exist (without section headings - tables above serve that purpose)
+    if charts.severity_table.exists():
         try:
             severity_img = Image(
                 str(charts.severity_table),
@@ -80,10 +103,6 @@ def render_reportcard_section(
             story.append(Spacer(1, 0.15 * inch))
 
     if charts.owasp_graph.exists():
-        owasp_heading = Paragraph("OWASP Top 10 Distribution", heading_style)
-        story.append(owasp_heading)
-        story.append(Spacer(1, 0.1 * inch))
-
         try:
             owasp_img = Image(
                 str(charts.owasp_graph),
@@ -442,3 +461,231 @@ def _get_metric_hex(color_obj) -> str:
 
     # Fallback
     return "#000000"
+
+
+# Severity level colors (from legacy reference)
+SEVERITY_COLORS = {
+    "minimal": colors.HexColor("#FFFF00"),      # Bright yellow
+    "medium": colors.HexColor("#FFA500"),       # Orange
+    "serious": colors.HexColor("#FF8888"),      # Coral/salmon
+    "critical": colors.HexColor("#FF5050"),     # Red
+    "urgent": colors.HexColor("#CC0000"),       # Dark red
+}
+
+SEVERITY_LABELS = ["Minimal", "Medium", "Serious", "Critical", "Urgent"]
+
+
+def _create_severity_table(severity_data: SeverityData) -> Table:
+    """Create the Vulnerabilities: Age and Severity table.
+
+    Args:
+        severity_data: Severity breakdown data
+
+    Returns:
+        ReportLab Table with counts and max ages per severity level
+    """
+    # Header style (white text on severity color)
+    header_style = ParagraphStyle(
+        name="SeverityHeader",
+        fontName="FranklinGothic-Bold",
+        fontSize=10,
+        textColor=colors.white,
+        alignment=1,  # Center
+    )
+
+    # Cell style (centered, 10pt)
+    cell_style = ParagraphStyle(
+        name="SeverityCell",
+        fontName="FranklinGothic",
+        fontSize=9,
+        textColor=gen.TABLE_TEXT,
+        alignment=1,  # Center
+    )
+
+    # Label style (left-aligned, gray)
+    label_style = ParagraphStyle(
+        name="SeverityLabel",
+        fontName="FranklinGothic",
+        fontSize=10,
+        textColor=colors.grey,
+        alignment=0,  # Left
+    )
+
+    # Build table data: 3 rows × 6 cols
+    # Row 1: ["", "Minimal", "Medium", "Serious", "Critical", "Urgent"]
+    # Row 2: ["Total", count1, count2, count3, count4, count5]
+    # Row 3: ["Max Age (Days)", age1, age2, age3, age4, age5]
+
+    severity_counts = [
+        severity_data.level1_count,
+        severity_data.level2_count,
+        severity_data.level3_count,
+        severity_data.level4_count,
+        severity_data.level5_count,
+    ]
+
+    severity_ages = [
+        severity_data.level1_max_age_days,
+        severity_data.level2_max_age_days,
+        severity_data.level3_max_age_days,
+        severity_data.level4_max_age_days,
+        severity_data.level5_max_age_days,
+    ]
+
+    table_data = [
+        # Header row
+        [
+            Paragraph("", label_style),
+            Paragraph(SEVERITY_LABELS[0], header_style),
+            Paragraph(SEVERITY_LABELS[1], header_style),
+            Paragraph(SEVERITY_LABELS[2], header_style),
+            Paragraph(SEVERITY_LABELS[3], header_style),
+            Paragraph(SEVERITY_LABELS[4], header_style),
+        ],
+        # Count row
+        [
+            Paragraph("Total", label_style),
+            Paragraph(str(severity_counts[0]), cell_style),
+            Paragraph(str(severity_counts[1]), cell_style),
+            Paragraph(str(severity_counts[2]), cell_style),
+            Paragraph(str(severity_counts[3]), cell_style),
+            Paragraph(str(severity_counts[4]), cell_style),
+        ],
+        # Max age row
+        [
+            Paragraph("Max Age (Days)", label_style),
+            Paragraph(str(severity_ages[0]), cell_style),
+            Paragraph(str(severity_ages[1]), cell_style),
+            Paragraph(str(severity_ages[2]), cell_style),
+            Paragraph(str(severity_ages[3]), cell_style),
+            Paragraph(str(severity_ages[4]), cell_style),
+        ],
+    ]
+
+    severity_table = Table(table_data, colWidths=[1.2 * inch, 1.1 * inch, 1.1 * inch, 1.1 * inch, 1.1 * inch, 1.1 * inch])
+
+    severity_table.setStyle(
+        TableStyle(
+            [
+                # Header row: severity colors on white
+                ("BACKGROUND", (0, 0), (0, 0), colors.white),
+                ("BACKGROUND", (1, 0), (1, 0), SEVERITY_COLORS["minimal"]),
+                ("BACKGROUND", (2, 0), (2, 0), SEVERITY_COLORS["medium"]),
+                ("BACKGROUND", (3, 0), (3, 0), SEVERITY_COLORS["serious"]),
+                ("BACKGROUND", (4, 0), (4, 0), SEVERITY_COLORS["critical"]),
+                ("BACKGROUND", (5, 0), (5, 0), SEVERITY_COLORS["urgent"]),
+                # Data rows: light gray background
+                ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#F5F5F5")),
+                # Cell padding and alignment
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                # Borders: perimeter and row separators only
+                ("LINEABOVE", (0, 0), (-1, 0), 1, colors.black),  # Top border
+                ("LINEBELOW", (0, 0), (-1, 0), 1, colors.black),  # Header separator
+                ("LINEBELOW", (0, -1), (-1, -1), 1, colors.black),  # Bottom border
+                ("LINELEFT", (0, 0), (0, -1), 1, colors.black),  # Left border
+                ("LINERIGHT", (-1, 0), (-1, -1), 1, colors.black),  # Right border
+                # Row separators (between rows)
+                ("LINEBELOW", (0, 1), (-1, 1), 0.5, colors.grey),
+            ]
+        )
+    )
+
+    return severity_table
+
+
+def _create_owasp_table(owasp_breakdown: list[OWASPCategoryBreakdown]) -> Table:
+    """Create the Vulnerabilities: OWASP Top 10 table.
+
+    Args:
+        owasp_breakdown: List of OWASP category breakdowns
+
+    Returns:
+        ReportLab Table with OWASP categories and severity distribution
+    """
+    # Header style
+    header_style = ParagraphStyle(
+        name="OWASPHeader",
+        fontName="FranklinGothic-Bold",
+        fontSize=9,
+        textColor=colors.white,
+        alignment=1,  # Center
+    )
+
+    # Cell style
+    cell_style = ParagraphStyle(
+        name="OWASPCell",
+        fontName="FranklinGothic",
+        fontSize=8,
+        textColor=gen.TABLE_TEXT,
+        alignment=1,  # Center
+    )
+
+    # Category name style (left-aligned)
+    category_style = ParagraphStyle(
+        name="OWASPCategory",
+        fontName="FranklinGothic",
+        fontSize=8,
+        textColor=gen.TABLE_TEXT,
+        alignment=0,  # Left
+    )
+
+    # Build table data
+    table_data = [
+        # Header row
+        [
+            Paragraph("OWASP Category", header_style),
+            Paragraph("Level 1", header_style),
+            Paragraph("Level 2", header_style),
+            Paragraph("Level 3", header_style),
+            Paragraph("Level 4", header_style),
+            Paragraph("Level 5", header_style),
+        ]
+    ]
+
+    # Add data rows for each OWASP category
+    for category in owasp_breakdown:
+        table_data.append(
+            [
+                Paragraph(f"{category.code}: {category.name}", category_style),
+                Paragraph(str(category.level1_count), cell_style),
+                Paragraph(str(category.level2_count), cell_style),
+                Paragraph(str(category.level3_count), cell_style),
+                Paragraph(str(category.level4_count), cell_style),
+                Paragraph(str(category.level5_count), cell_style),
+            ]
+        )
+
+    owasp_table = Table(table_data, colWidths=[2.5 * inch, 0.9 * inch, 0.9 * inch, 0.9 * inch, 0.9 * inch, 0.9 * inch])
+
+    owasp_table.setStyle(
+        TableStyle(
+            [
+                # Header row: dark blue background
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#123360")),
+                # Alternating row colors
+                ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#F5F5F5")),
+                # Cell padding and alignment
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("ALIGN", (1, 0), (-1, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                # Borders: perimeter only, no internal grid
+                ("LINEABOVE", (0, 0), (-1, 0), 1, colors.black),  # Top border
+                ("LINEBELOW", (0, 0), (-1, 0), 1, colors.black),  # Header separator
+                ("LINEBELOW", (0, -1), (-1, -1), 1, colors.black),  # Bottom border
+                ("LINELEFT", (0, 0), (0, -1), 1, colors.black),  # Left border
+                ("LINERIGHT", (-1, 0), (-1, -1), 1, colors.black),  # Right border
+                # Row separators
+                ("LINEBELOW", (0, 1), (-1, -2), 0.5, colors.grey),
+            ]
+        )
+    )
+
+    return owasp_table

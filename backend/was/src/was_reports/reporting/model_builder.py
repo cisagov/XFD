@@ -1,18 +1,27 @@
 """Build WasReportModel from template_data for ReportLab rendering."""
 
 # Standard Python Libraries
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Optional
 
 # Third-Party Libraries
 from was_reports.reporting.report_model import (
     Attachment,
     ChartPaths,
     CoverPageData,
+    OWASPCategoryBreakdown,
     ReportCardData,
+    SeverityData,
     WasReportModel,
     compute_name_width_cm,
+)
+from was_reports.reporting import report_metrics
+from was_reports.reporting.report_transformer import (
+    OPEN_VULNERABILITY_STATUSES,
+    normalize_finding_status,
+    parse_finding_datetime,
+    parse_report,
 )
 
 
@@ -163,6 +172,20 @@ def build_report_model(
                 description="Graphical PDF version of Attachment 1: Findings List",
             )
 
+    # Extract severity and OWASP data if report XML is available
+    severity_data = None
+    owasp_breakdown = []
+    if "ReportXML" in template_data and template_data["ReportXML"]:
+        try:
+            severity_data = _extract_severity_data(template_data["ReportXML"])
+            owasp_breakdown = _extract_owasp_breakdown(template_data["ReportXML"])
+        except Exception as e:
+            # If extraction fails, log but continue (data is optional)
+            import logging
+
+            logger = logging.getLogger(__name__)
+            logger.warning(f"Failed to extract severity/OWASP data: {e}")
+
     # Build and return model
     return WasReportModel(
         cover=cover,
@@ -170,5 +193,164 @@ def build_report_model(
         charts=charts,
         attachments=attachments,
         detail_pdf=detail_pdf,
+        severity_data=severity_data,
+        owasp_breakdown=owasp_breakdown,
         asset_dir=asset_directory,
     )
+
+
+def _extract_severity_data(report_xml_str: str) -> Optional[SeverityData]:
+    """Extract severity level counts and max ages from Qualys XML report."""
+    try:
+        # Parse XML using existing transformer
+        report = parse_report(report_xml_str)
+
+        # Get severity totals (returns tuple of 5 strings: lev1-5)
+        severity_tuple = report_metrics.calculate_severity_totals(report_xml_str)
+        counts = [int(s) for s in severity_tuple]
+
+        # Calculate max age per severity level
+        max_ages = _calculate_max_ages_per_severity(report)
+
+        return SeverityData(
+            level1_count=counts[0],
+            level2_count=counts[1],
+            level3_count=counts[2],
+            level4_count=counts[3],
+            level5_count=counts[4],
+            level1_max_age_days=max_ages[0],
+            level2_max_age_days=max_ages[1],
+            level3_max_age_days=max_ages[2],
+            level4_max_age_days=max_ages[3],
+            level5_max_age_days=max_ages[4],
+        )
+    except Exception as e:
+        import logging
+
+        logger = logging.getLogger(__name__)
+        logger.warning(f"Failed to extract severity data: {e}")
+        return None
+
+
+def _calculate_max_ages_per_severity(report) -> list[int]:
+    """Calculate max age in days for each severity level (1-5)."""
+    max_ages = [0, 0, 0, 0, 0]  # Initialize for levels 1-5
+
+    try:
+        current_time = datetime.now(timezone.utc)
+        glossary = {
+            str(qid.QID): str(qid.SEVERITY)
+            for qid in report.xpath("./GLOSSARY/QID_LIST/QID")
+        }
+
+        # Find max age for each severity level
+        for finding in report.xpath(
+            "./RESULTS/VULNERABILITY_LIST/VULNERABILITY | "
+            "./RESULTS/WEB_APPLICATION/VULNERABILITY_LIST/VULNERABILITY"
+        ):
+            status = normalize_finding_status(str(finding.STATUS))
+            if status not in OPEN_VULNERABILITY_STATUSES:
+                continue
+
+            qid = str(finding.QID)
+            severity_str = glossary.get(qid, "")
+
+            if severity_str not in ("1", "2", "3", "4", "5"):
+                continue
+
+            severity_idx = int(severity_str) - 1
+            first_detected = str(finding.FIRST_TIME_DETECTED)
+
+            if first_detected and first_detected.strip():
+                try:
+                    detected_time = parse_finding_datetime(first_detected)
+                    age_days = (current_time - detected_time).days
+                    max_ages[severity_idx] = max(max_ages[severity_idx], age_days)
+                except (ValueError, AttributeError):
+                    # Skip if date parsing fails
+                    pass
+
+        return max_ages
+    except Exception as e:
+        import logging
+
+        logger = logging.getLogger(__name__)
+        logger.warning(f"Failed to calculate max ages: {e}")
+        return [0, 0, 0, 0, 0]
+
+
+def _extract_owasp_breakdown(report_xml_str: str) -> list[OWASPCategoryBreakdown]:
+    """Extract OWASP Top 10 breakdown by severity from Qualys XML report."""
+    # OWASP Top 10 (2021) categories
+    OWASP_CATEGORIES = {
+        "A1": "Broken Access Control",
+        "A2": "Cryptographic Failures",
+        "A3": "Injection",
+        "A4": "Insecure Design",
+        "A5": "Security Misconfiguration",
+        "A6": "Vulnerable and Outdated Components",
+        "A7": "Identification and Authentication Failures",
+        "A8": "Software and Data Integrity Failures",
+        "A9": "Security Logging and Monitoring Failures",
+        "A10": "Server-Side Request Forgery (SSRF)",
+    }
+
+    try:
+        report = parse_report(report_xml_str)
+
+        # Build OWASP counts: owasp_code -> [lev1, lev2, lev3, lev4, lev5]
+        owasp_counts = {code: [0, 0, 0, 0, 0] for code in OWASP_CATEGORIES.keys()}
+
+        # Get QID-to-OWASP mapping
+        glossary = {
+            str(qid.QID): (
+                str(qid.SEVERITY),
+                str(qid.OWASP) if qid.OWASP is not None else "None",
+            )
+            for qid in report.xpath("./GLOSSARY/QID_LIST/QID")
+        }
+
+        # Count open findings by OWASP category and severity
+        for finding in report.xpath(
+            "./RESULTS/VULNERABILITY_LIST/VULNERABILITY | "
+            "./RESULTS/WEB_APPLICATION/VULNERABILITY_LIST/VULNERABILITY"
+        ):
+            status = normalize_finding_status(str(finding.STATUS))
+            if status not in OPEN_VULNERABILITY_STATUSES:
+                continue
+
+            qid = str(finding.QID)
+            severity_str, owasp_code = glossary.get(qid, ("", "None"))
+
+            # Skip if severity or OWASP code invalid
+            if severity_str not in ("1", "2", "3", "4", "5"):
+                continue
+            if owasp_code not in owasp_counts:
+                continue
+
+            severity_idx = int(severity_str) - 1
+            owasp_counts[owasp_code][severity_idx] += 1
+
+        # Build result list in order A1-A10
+        result = []
+        for code in sorted(OWASP_CATEGORIES.keys()):
+            counts = owasp_counts[code]
+            result.append(
+                OWASPCategoryBreakdown(
+                    code=code,
+                    name=OWASP_CATEGORIES[code],
+                    level1_count=counts[0],
+                    level2_count=counts[1],
+                    level3_count=counts[2],
+                    level4_count=counts[3],
+                    level5_count=counts[4],
+                )
+            )
+
+        return result
+    except Exception as e:
+        import logging
+
+        logger = logging.getLogger(__name__)
+        logger.warning(f"Failed to extract OWASP breakdown: {e}")
+        return []
