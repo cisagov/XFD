@@ -627,6 +627,7 @@ def get_active_worker_counts() -> dict[str, int]:
 
 def run(event: Dict[str, Any]) -> Dict[str, Any]:
     """Queue PE scan work and start workers. Used by Lambda and local tooling."""
+    # Parse input parameters from the event dictionary
     scans = event.get("scans")
     orgs = event.get("orgs")
     queue_only = bool(event.get("queueOnly", False))
@@ -635,35 +636,72 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
         event.get("messageDelaySeconds", 0 if is_local_mode(event) else 1)
     )
     local = is_local_mode(event)
-
     task_count = event.get("taskCount")
+    # Convert taskCount to an integer if provided
     if task_count is not None:
         task_count = int(task_count)
-
+    # Validate that scans parameter is provided
     if not scans:
         return {"statusCode": 400, "body": json.dumps({"error": "scans is required"})}
-
+    # Validate that orgs parameter is provided unless tasksOnly is true
     if not tasks_only and not orgs:
         return {
             "statusCode": 400,
             "body": json.dumps({"error": "orgs is required unless tasksOnly is true"}),
         }
-
+    # Resolve scans
     scan_list = resolve_scans(scans, task_count=task_count)
+    # Check if there are already active workers for scans and enforce limits
+    if not local and not queue_only:
+        # Get scans requested
+        scan_names = [scan["scan"] for scan in scan_list]
+        if len(scan_names) != len(set(scan_names)):
+            raise ValueError("Each scan type may appear only once per request")
+        # Get scans with max_worker caps
+        capped_scans = [
+            scan
+            for scan in scan_list
+            if "max_workers" in SCAN_CATALOG.get(scan["scan"], {})
+        ]
+        # If there are capped scans
+        if capped_scans:
+            # Get the number of active workers for each scan type
+            active_counts = get_active_worker_counts()
+            # For each capped scan, check if the number of active workers exceeds the cap
+            for scan in capped_scans:
+                scan_name = scan["scan"]
+                cap = cast(int, SCAN_CATALOG[scan_name]["max_workers"])
+                active = active_counts.get(scan_name, 0)
+                available = cap - active
+                # If no available worker slots, return 409
+                if available <= 0:
+                    return {
+                        "statusCode": 409,
+                        "body": json.dumps(
+                            {
+                                "error": (
+                                    f"There are already {active} {scan_name} workers active (limit: {cap}). Wait for a worker to finish or manually stop some before retrying."
+                                )
+                            }
+                        ),
+                    }
+                # Clamp the requested worker count to the available slots
+                scan["count"] = min(int(scan["count"]), available)
+    # Resolve orgs
     org_list = resolve_orgs(orgs) if orgs else []
-
+    # Plan worker API keys
     worker_keys_by_scan: Dict[str, List[str]] | None = None
     if not queue_only and not tasks_only:
         worker_keys_by_scan = plan_worker_keys_for_scans(scan_list)
-
+    # Queue messages for each scan and org combination
     queued = {}
     if not tasks_only:
         queued = queue_messages(scan_list, org_list, delay_seconds)
-
+    # Start workers for each scan type
     started = {}
     if not queue_only:
         started = start_workers(scan_list, local, worker_keys_by_scan)
-
+    # Build response body with summary of queued/started scans
     body = {
         "message": "PE scans requested successfully",
         "queued": queued,
