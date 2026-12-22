@@ -204,7 +204,7 @@ def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
     methodology_renderer.render_methodology_section(story, model)
 
     # Report card with metrics and charts
-    reportcard_renderer.render_reportcard_section(story, model)
+    reportcard_renderer.render_reportcard_section(story, model, asset_directory)
 
     # Attachments section
     attachments_renderer.render_attachments_section(story, model)
