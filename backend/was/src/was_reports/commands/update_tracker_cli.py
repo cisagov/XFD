@@ -10,7 +10,11 @@ from typing import List, Optional
 
 # Third-Party Libraries
 # First-Party Libraries
-from was_reports.qualys.qualys_client import create_qualys_client, qualys_command
+from was_reports.qualys.qualys_client import (
+    create_qualys_client,
+    preserve_credential_failure,
+    qualys_command,
+)
 from was_reports.tracker.qualys_scans import DEFAULT_TRACKER_LOOKBACK_DAYS
 from was_reports.tracker.service import refresh_daily_tracker
 from was_reports.utils.logging_config import configure_logging
@@ -117,12 +121,13 @@ def run_update_tracker(
             tracker_logger.removeHandler(error_counter)
             if error_name is None and error_counter.count:
                 error_name = "TrackerLoggedErrors_{}".format(error_counter.count)
-            analyst_summaries.record_tracker_result(
-                batch_id,
-                monotonic() - started,
-                error=error_name,
-                rows_updated=rows_updated,
-            )
+            with preserve_credential_failure(sys.exception()):
+                analyst_summaries.record_tracker_result(
+                    batch_id,
+                    monotonic() - started,
+                    error=error_name,
+                    rows_updated=rows_updated,
+                )
 
 
 @qualys_command

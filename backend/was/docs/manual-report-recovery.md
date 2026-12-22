@@ -150,6 +150,11 @@ and email are separate operator actions.
 
 ## Retry runs with a definitive Qualys creation failure
 
+If WAS reported `INVALID_CREDENTIALS`, check `WAS_QUALYS_USERNAME` and
+`WAS_QUALYS_PASSWORD` before contacting Qualys again. If creation timed out
+and the follow-up search failed authentication, reconcile the original
+request first. The report may already exist.
+
 When Qualys definitively rejected the detail report creation (HTTP 400, HTTP
 401, or a cancelled connection) and the operator has confirmed in the Qualys UI
 that no matching report exists, `resume-reconciled-reports` can reset those runs

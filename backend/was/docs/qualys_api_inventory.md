@@ -207,27 +207,23 @@ blocker.
 
 ## Retry And Timeout Policy
 
-- Read-safe `search`, `count`, `status`, and `download` operations retry
-  transient connection errors, request timeouts, HTTP `429`, and HTTP `500`,
-  `502`, `503`, and `504` responses.
-- A read-safe operation retries one HTTP `401` response once after
-  `WAS_QUALYS_AUTH_RETRY_DELAY_SECONDS`. A second HTTP `401` fails immediately
-  so persistent credential or account failures remain visible.
-- Any Qualys API response — including HTTP error response bodies and streaming
-  report downloads — that contains `<responseCode>INVALID_CREDENTIALS</responseCode>`
-  as a direct child of a `<ServiceResponse>` root raises
-  `QualysInvalidCredentialsError` immediately with no retries. The error message
-  identifies the credential failure explicitly and instructs the operator to
-  verify `WAS_QUALYS_USERNAME` and `WAS_QUALYS_PASSWORD` before retrying. Every
-  CLI entry point decorated with `qualys_command` writes this message to stderr
-  and exits with code `77` (`QUALYS_INVALID_CREDENTIALS_EXIT_CODE`) so that
-  parent coordinators and capacity workers can detect and propagate the failure
-  without misreading it as a generic subprocess error. The private Qualys error
-  detail is not logged or included in the exception message.
+- WAS checks the direct `responseCode` child of the Qualys `ServiceResponse`
+  root before applying HTTP retry rules, including for HTTP error bodies and
+  streamed XML and PDF downloads. `INVALID_CREDENTIALS` immediately raises
+  `QualysInvalidCredentialsError` without a retry. The CLI writes the error
+  code to stderr, explains that the password is likely expired or incorrect,
+  and exits with code `77`. Private response details stay out of the message
+  and logs. Check `WAS_QUALYS_USERNAME` and `WAS_QUALYS_PASSWORD` before
+  attempting another Qualys API task.
 - If `INVALID_CREDENTIALS` is received during create-timeout reconciliation,
-  the error is re-raised as `QualysInvalidCredentialsError(creation_uncertain=True)`
-  to preserve the `CREATE_REQUESTED` marker in the database. Operators must
-  reconcile the report before retrying.
+  WAS retains the uncertain creation outcome. Reconcile the report before
+  retrying because the original creation request may have succeeded.
+- Otherwise, read-safe `search`, `count`, `status`, and `download` operations
+  retry transient connection errors, request timeouts, HTTP `429`, and HTTP
+  `500`, `502`, `503`, and `504` responses.
+- Read-safe operations retry HTTP `401` only when `INVALID_CREDENTIALS` is
+  absent. The retry occurs once after `WAS_QUALYS_AUTH_RETRY_DELAY_SECONDS`.
+  A second HTTP `401` fails immediately.
 - Retries use capped exponential backoff with jitter. A Qualys `Retry-After`
   response is honored up to `WAS_QUALYS_RETRY_MAX_DELAY_SECONDS`.
 - Qualys create, update, ignore, and delete operations remain single-attempt to
@@ -243,7 +239,7 @@ blocker.
   unique report name and format filters accepted by the documented Qualys
   filtered-search request.
 - Retry logs include the endpoint path, attempt number, and delay. A final
-  failure records the HTTP method, path without query values, HTTP status,
+  transport failure records the HTTP method, path without query values, HTTP status,
   approved correlation and transport headers, byte counts, and SHA-256 digests.
   Request and response bodies, query values, customer identifiers, URLs,
   comments, findings, credentials, authorization, cookies, tokens, and

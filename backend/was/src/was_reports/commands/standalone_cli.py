@@ -28,6 +28,7 @@ from was_reports.data.standalone_targets import (
 from was_reports.qualys.qualys_client import (
     QualysInvalidCredentialsError,
     create_qualys_client,
+    preserve_credential_failure,
     qualys_command,
 )
 from was_reports.qualys.report_data import get_tag_details
@@ -91,11 +92,12 @@ def run_standalone(args: argparse.Namespace) -> int:
                 password_override=request.password,
             )
     except Exception as error:
-        fail_report_run_by_id(
-            run.id,
-            summarize_report_failure(error),
-            generation_token=run.generation_token,
-        )
+        with preserve_credential_failure(error):
+            fail_report_run_by_id(
+                run.id,
+                summarize_report_failure(error),
+                generation_token=run.generation_token,
+            )
         raise
     # Completion errors must not mark an uploaded report failed and trigger regeneration.
     complete_report_run_by_id(

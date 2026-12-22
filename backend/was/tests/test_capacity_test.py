@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 # Third-Party Libraries
+from psycopg2 import OperationalError
 from was_reports.commands import capacity_test
 from was_reports.qualys.qualys_client import (
     QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
@@ -277,6 +278,18 @@ class CapacityTestTests(unittest.TestCase):
 
     def test_invalid_credentials_stop_workers_before_delivery(self):
         """An idle first worker must not hide the second worker's rejection."""
+        self.check_credential_shutdown(claims_clear=True)
+
+    def test_credential_rejection_keeps_unresolved_batch_open(self):
+        """Preserve recovery when claims remain or shutdown cannot be verified."""
+        self.check_credential_shutdown(claims_clear=False)
+        self.check_credential_shutdown(claims_clear=None)
+        self.check_credential_shutdown(claims_clear=True, stop_failed=True)
+
+    def check_credential_shutdown(
+        self, *, claims_clear: bool | None, stop_failed=False
+    ):
+        """Check cancellation, delivery suppression and the saved recovery state."""
         arguments = self.arguments(apply=True)
         arguments.workers = 2
         arguments.worker_backend = "docker"
@@ -291,6 +304,8 @@ class CapacityTestTests(unittest.TestCase):
         def await_peer_stop():
             """Prove a slow stop does not block cancellation of the next worker."""
             self.assertTrue(peer_stopped.wait(timeout=3))
+            if stop_failed:
+                raise RuntimeError("Worker did not stop")
 
         pending.stop.side_effect = await_peer_stop
         rejected.stop.side_effect = peer_stopped.set
@@ -300,6 +315,8 @@ class CapacityTestTests(unittest.TestCase):
         ), patch("was_reports.reporting.analyst_summaries.start_batch"), patch(
             "was_reports.reporting.analyst_summaries.finish_batch"
         ) as finish, patch.object(
+            capacity_test, "connect"
+        ) as database, patch.object(
             capacity_test,
             "list_ready_report_candidates_from_db",
             return_value=[SimpleNamespace(id=1, tag="test", template="Standard")],
@@ -313,11 +330,27 @@ class CapacityTestTests(unittest.TestCase):
             "was_reports.utils.capacity_workers.launch_docker_worker",
             side_effect=[pending, rejected],
         ):
+            if claims_clear is None:
+                database.side_effect = OperationalError("Connection unavailable")
+            else:
+                cursor = (
+                    database.return_value.cursor.return_value.__enter__.return_value
+                )
+                cursor.fetchone.return_value = (claims_clear,)
             with self.assertRaises(QualysInvalidCredentialsError):
                 capacity_test.execute_trial(arguments, None, Path(directory))
             sleep.assert_called_once()
-            finish.assert_called_once()
-            self.assertEqual(finish.call_args.args[1], "failed")
+            if claims_clear and not stop_failed:
+                finish.assert_called_once()
+                self.assertEqual(finish.call_args.args[1], "failed")
+            else:
+                finish.assert_not_called()
+                result = json.loads((Path(directory) / "result.json").read_text())
+                self.assertTrue(result["finalization_deferred"])
+                self.assertFalse(result["summary_succeeded"])
+                self.assertFalse(
+                    any("final" in phase.args[0] for phase in phases.call_args_list)
+                )
             pending.stop.assert_called_once()
             rejected.stop.assert_called_once()
             self.assertFalse(

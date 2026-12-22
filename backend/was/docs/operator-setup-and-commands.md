@@ -314,9 +314,16 @@ standalone, or active database state before any replacement work.
 
 ### Recover a reboot-interrupted production batch
 
-Use this exceptional workflow only when a host interruption left generation
-runs active after the coordinator and all workers stopped. Do not delete the
-Qualys reports or edit `was_report_runs` manually. Preserve the original batch
+Use this workflow when a host interruption or a Qualys credential rejection
+left generation runs active after the coordinator and all workers stopped.
+After `INVALID_CREDENTIALS` (exit code `77`), verify `WAS_QUALYS_USERNAME` and
+`WAS_QUALYS_PASSWORD` before previewing recovery. If `result.json` shows
+`finalization_deferred`, the coordinator left the batch open and its final
+summary pending. Verify worker shutdown and reconcile any uncertain email
+delivery separately. If no generation runs remain active, the recovery command
+cannot finalize the batch. Escalate the pending summary to the batch operator.
+
+Do not delete Qualys reports or edit `was_report_runs` manually. Preserve the original batch
 directory because its immutable `workload.json` defines the only tracker rows
 the recovery command may inspect.
 

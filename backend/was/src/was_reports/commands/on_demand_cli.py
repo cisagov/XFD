@@ -24,6 +24,7 @@ from was_reports.data.report_runs import (
 )
 from was_reports.qualys.qualys_client import (
     QualysInvalidCredentialsError,
+    preserve_credential_failure,
     qualys_command,
 )
 from was_reports.utils.env import getenv, require_env
@@ -85,11 +86,12 @@ def run_on_demand(args: argparse.Namespace) -> int:
         )
         raise
     except Exception as error:
-        fail_report_run_by_id(
-            report_run.id,
-            summarize_report_failure(error),
-            generation_token=report_run.generation_token,
-        )
+        with preserve_credential_failure(error):
+            fail_report_run_by_id(
+                report_run.id,
+                summarize_report_failure(error),
+                generation_token=report_run.generation_token,
+            )
         raise
     try:
         complete_report_run_by_id(

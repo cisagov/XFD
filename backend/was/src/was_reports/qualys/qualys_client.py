@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 # Standard Python Libraries
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -13,7 +14,7 @@ import logging
 import random
 import sys
 import time
-from typing import Any, Callable, ParamSpec, TypeVar, cast
+from typing import Any, Callable, Iterator, ParamSpec, TypeVar, cast
 from urllib.parse import urlsplit, urlunsplit
 
 # Third-Party Libraries
@@ -81,6 +82,27 @@ class QualysInvalidCredentialsError(Exception):
         if creation_uncertain:
             message += " Qualys report creation outcome is uncertain. Reconcile before retrying."
         super().__init__(message)
+
+
+@contextmanager
+def preserve_credential_failure(original_error: BaseException | None) -> Iterator[None]:
+    """Keep exit 77 if cleanup or failure recording also fails.
+
+    Other bookkeeping failures propagate normally. Log only the secondary
+    exception type because database messages may include sensitive values.
+    """
+    if not isinstance(original_error, QualysInvalidCredentialsError):
+        yield
+        return
+    try:
+        yield
+    except Exception as recording_error:
+        LOGGER.error(
+            "Cleanup or failure recording failed after Qualys rejected credentials (%s). "
+            "Check the affected tracker, batch or report before resuming.",
+            type(recording_error).__name__,
+        )
+        raise original_error from None
 
 
 def qualys_command(

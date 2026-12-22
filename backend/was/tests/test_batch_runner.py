@@ -376,7 +376,9 @@ class BatchRunnerTests(unittest.TestCase):
         pairs = [
             (
                 TrackerReportCandidate(number, tag, date(2026, 9, 1), 123, 3),
-                ReportRun(number, tag, "running", generation_token=f"claim-{number}"),
+                ReportRun(
+                    number, tag, "running", generation_token="claim-{}".format(number)
+                ),
             )
             for number, tag in enumerate(("TAG1", "TAG2", "TAG3"), start=1)
         ]

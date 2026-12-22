@@ -483,6 +483,21 @@ class InterruptedBatchRecoveryTests(unittest.TestCase):
         self.assertFalse(attempt.call_args.kwargs["sent"])
         send.assert_not_called()
 
+        # A second failure while recording the attempt must preserve exit 77.
+        attempt.side_effect = RuntimeError("Attempt recording failed")
+        with self.assertRaises(QualysInvalidCredentialsError) as caught:
+            recovery.recover_run(
+                inspection,
+                MagicMock(),
+                recovery_arguments(),
+                "source@example.gov",
+                "batch-id",
+                None,
+            )
+        self.assertIs(caught.exception, generate.side_effect)
+        self.assertEqual(attempt.call_count, 2)
+        send.assert_not_called()
+
     def test_main_applied_test_recovery_preserves_recipient_override(self) -> None:
         """Send recovered reports and the final summary only to test recipients."""
         batch_id = "0d039ae2-f152-481f-9f15-e89943cfc63b"

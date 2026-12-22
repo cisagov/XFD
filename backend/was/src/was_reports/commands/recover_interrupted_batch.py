@@ -37,6 +37,7 @@ from was_reports.data.report_runs import (
 from was_reports.qualys.qualys_client import (
     QualysInvalidCredentialsError,
     create_qualys_client,
+    preserve_credential_failure,
     qualys_command,
 )
 from was_reports.qualys.report_data import get_report_status
@@ -453,9 +454,8 @@ def recover_run(
                 error,
             )
         if isinstance(error, QualysInvalidCredentialsError):
-            # Credentials are shared across all runs. Record this run's failure
-            # and let the batch loop record every remaining interrupted run before
-            # the caller re-raises, so no claims are left in an ambiguous state.
+            # Record this attempt before re-raising. The loop stops here,
+            # leaving later interrupted runs unclaimed for recovery.
             credential_error = error
         else:
             print(
@@ -464,19 +464,20 @@ def recover_run(
                 ),
                 file=sys.stderr,
             )
-    analyst_summaries.record_report_attempt(
-        batch_id,
-        interrupted_run.source_tracker_id,
-        monotonic() - started_at,
-        generated=generated,
-        sent=sent,
-        error=error_name,
-        report_run_id=report_run.id,
-        delivery_duration_seconds=(
-            monotonic() - delivery_started if delivery_started is not None else None
-        ),
-        artifact_type=artifact_type,
-    )
+    with preserve_credential_failure(credential_error):
+        analyst_summaries.record_report_attempt(
+            batch_id,
+            interrupted_run.source_tracker_id,
+            monotonic() - started_at,
+            generated=generated,
+            sent=sent,
+            error=error_name,
+            report_run_id=report_run.id,
+            delivery_duration_seconds=(
+                monotonic() - delivery_started if delivery_started is not None else None
+            ),
+            artifact_type=artifact_type,
+        )
     if credential_error is not None:
         raise credential_error
     return generated and sent

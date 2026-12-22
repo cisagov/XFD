@@ -17,7 +17,7 @@ from openpyxl import Workbook
 import psycopg2
 from psycopg2 import sql
 from requests.exceptions import ReadTimeout
-from was_reports.commands import reconcile_qualys_report
+from was_reports.commands import capacity_test, reconcile_qualys_report
 from was_reports.data import (
     manual_recovery,
     report_runs,
@@ -599,6 +599,56 @@ class PostgresIntegrationTests(unittest.TestCase):
         finally:
             writer_connection.close()
             recovery_connection.close()
+
+    def test_credential_abort_preserves_interrupted_workload(self) -> None:
+        """Defer finalization only for active claims within the saved workload."""
+        tracker_id = self.tracker_row("interrupted")
+        unrelated_id = self.tracker_row("unrelated")
+        batch_id = str(uuid4())
+        with self.connection, self.connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO was_batch_runs (batch_id, root_batch_id, started_at) "
+                "VALUES (%s, %s, NOW() - INTERVAL '2 hours')",
+                (batch_id, batch_id),
+            )
+        run = report_runs.create_report_run(
+            "TEST", None, self.connection, source_tracker_id=tracker_id
+        )
+        self.assertIsNotNone(run)
+        with self.connection, self.connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE was_report_runs SET started_at = NOW() - INTERVAL '90 minutes', "
+                "updated_at = NOW() - INTERVAL '1 hour' WHERE id = %s "
+                "RETURNING NOW() - INTERVAL '30 minutes'",
+                (run.id,),
+            )
+            stale_before = cursor.fetchone()[0]
+
+        can_finalize = capacity_test._can_finalize_after_credential_failure
+        with patch.object(capacity_test, "connect", side_effect=self.connect):
+            self.assertFalse(can_finalize([tracker_id]))
+            self.assertTrue(can_finalize([unrelated_id]))
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_try_advisory_xact_lock(hashtext(current_database()), "
+                    "hashtext('was_batch_coordinator'))"
+                )
+                self.assertTrue(cursor.fetchone()[0])
+            interrupted = report_runs.list_interrupted_report_runs(
+                batch_id, [tracker_id], stale_before, self.connection
+            )
+            self.assertEqual([record.id for record in interrupted], [run.id])
+            report_runs.complete_report_run(
+                run.id,
+                self.connection,
+                output_path="s3://test/report.pdf",
+                generation_token=run.generation_token,
+            )
+            self.assertTrue(can_finalize([tracker_id]))
+            claim = report_runs.claim_report_run_email(run.id, self.connection)
+            self.assertIsNotNone(claim)
+            self.assertFalse(can_finalize([tracker_id]))
+            self.assertTrue(can_finalize([unrelated_id]))
 
     def test_reclaimed_run_rejects_previous_generation_token(self) -> None:
         """A stale worker cannot complete or heartbeat a newly reclaimed run."""
