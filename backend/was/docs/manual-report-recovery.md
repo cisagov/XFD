@@ -225,18 +225,21 @@ every result before applying.
 make resume-reconciled-reports REPORT_RUN_IDS="101,102" APPLY=1 RESUME_CONFIRM=RESUME
 ```
 
-Apply checks every requested run before making changes. If any run is
-ineligible, the command stops before resetting any runs. It then processes
-eligible runs one at a time, rechecking eligibility under the lock and
-claiming a new generation lease immediately before each report starts.
-Generation reuses reconciled Qualys IDs for polling and download, then
-archives the report in S3 and delivers it to the customer.
+Apply checks every requested run, then rechecks eligibility under lock and
+claims the entire selection in one transaction. If any claim fails, the
+transaction rolls back before generation, S3 archival or customer email.
+Preview the selection again before retrying.
 
-If a claim fails or Qualys returns `INVALID_CREDENTIALS`, the command stops.
-Earlier deliveries stand. Later runs retain their original recovery state,
-including any reconciled IDs. Check the failed run separately, verify the
-credentials after an authentication error, and preview only the remaining
-run IDs before applying again.
+After all claims succeed, WAS processes the reports in the requested order
+and refreshes waiting leases. Generation reuses reconciled Qualys IDs for
+polling and download, then archives the report in S3 and delivers it to the
+customer.
+
+If Qualys returns `INVALID_CREDENTIALS`, earlier deliveries stand. WAS stops
+generation and restores unstarted runs to their prior recovery state,
+including reconciled IDs. If a lease or tracker changed, or cleanup failed,
+review the affected run and tracker before retrying. Check the failed run
+separately, verify the credentials and preview the remaining IDs.
 
 A successful apply prints a summary of candidates selected, reports generated,
 emails sent, and failures. Check the logs under `local-output/logs/` to review

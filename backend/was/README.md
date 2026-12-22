@@ -685,8 +685,10 @@ docker run --rm \
   --send-email
 ```
 
-Generate a local PDF without S3 upload, SES delivery, or tracker updates only
-when performing development or report comparison:
+For development or report comparison, `was-reports` generates a local PDF
+without uploading it to S3, emailing the report, or updating the tracker.
+On `INVALID_CREDENTIALS`, it still attempts a separate
+[analyst alert](docs/operator-setup-and-commands.md#qualys-credential-alerts) through SES.
 
 ```bash
 docker run --rm \
@@ -1992,12 +1994,13 @@ docker run --rm \
   was-inventory
 ```
 
-The command is read-only and prints stable tab-separated output with tag,
-description, and web application count columns.
+The command prints tab-separated tag, description, and web application count
+columns without changing Qualys or the database. On `INVALID_CREDENTIALS`,
+it attempts an [analyst alert](docs/operator-setup-and-commands.md#qualys-credential-alerts)
+through SES.
 
-The full Qualys stakeholder inventory may take a long time to finish. It is no
-longer offered in the interactive menu; use the Qualys web UI or invoke this
-read-only CLI explicitly when needed.
+The full inventory can take a long time. Use the Qualys web UI or invoke
+`was-inventory` directly. The interactive menu no longer offers this command.
 
 ## Qualys Administration
 
@@ -2084,7 +2087,7 @@ Run these from `backend/was`. Replace every example value with an approved real
 value. Placeholder recipient addresses are intentionally rejected by guarded
 targets.
 
-### Build, help, and read-only inspection targets
+### Build, help, and inspection targets
 
 | Target | Required input and effect |
 | --- | --- |
@@ -2094,7 +2097,7 @@ targets.
 | `make build` | Rebuilds the local `was-reporting` image. |
 | `make menu` | Opens the interactive menu with live environment access. Menu choices can write data or send email after confirmation. |
 | `make help`, `make report-help`, `make xml-help`, `make admin-help`, `make mailer-help`, `make stakeholders-help` | Displays the corresponding command help. |
-| `make inventory` | Queries live inventory and writes output under `local-output`; it does not change Qualys or the database. |
+| `make inventory` | Queries live inventory and writes output under `local-output`. On `INVALID_CREDENTIALS`, it attempts an SES analyst alert. |
 | `make special-cases` | Lists active database special cases. |
 | `make stakeholder-export` | Reads stakeholder data and writes `local-output/was-stakeholders.csv`. |
 | `make tracker-csv` | Exports all tracker rows. `ASSIGNEE="ASSIGNEE NAME" DAYS_BACK=7` applies both filters. |
@@ -2114,7 +2117,7 @@ targets.
 | `make stakeholder-import INPUT_CSV="/approved/file.csv"` | Validates, prepares, and imports stakeholder rows after the command's confirmation checks. |
 | `make tracker-import INPUT_XLSX="/approved/file.xlsx"` | Imports tracker data after confirmation. |
 | `make tracker-mark-sent TRACKER_ID=123 SENT_DATE=2026-09-02` | Writes the supplied sent date to the exact tracker row after confirmation. |
-| `make update-tracker` | Refreshes tracker data from Qualys without deleting web applications. |
+| `make update-tracker` | Refreshes tracker data from Qualys without deleting web applications. On `INVALID_CREDENTIALS`, it attempts an SES analyst alert. |
 | `make update-tracker-delete-apps` | **Destructive.** Refreshes the tracker and opts into guarded deletion of eligible Qualys web applications. Use only in an approved production operation. |
 | `make assignee-digests BATCH_ID="<batch-uuid>"` | Requires `BATCH_ID` and renders the final combined summary in dry-run mode. It does not call SES. |
 | `make single-report TAG="CUSTOMER_TAG"` | Refreshes the exact tag, generates and uploads its eligible report, sends customer email, and updates database state. |

@@ -723,9 +723,8 @@ class PostgresIntegrationTests(unittest.TestCase):
             ("held", None, "pending", "pending"),
         )
 
-    def test_resume_rejection_preserves_unstarted_runs(self) -> None:
-        """Keep both direct and reconciled retries eligible after an earlier rejection."""
-        self.enterContext(patch.object(analyst_summaries, "send_credential_alert"))
+    def resume_run_ids(self) -> list[int]:
+        """Seed two direct retries and a reconciled report under one owner."""
         run_ids = []
         for tag in ("TEST_FIRST", "TEST_DIRECT", "TEST_RECONCILED"):
             tracker_id = self.tracker_row(tag, tag=tag)
@@ -754,6 +753,103 @@ class PostgresIntegrationTests(unittest.TestCase):
                 generation_token=run.generation_token,
             )
             run_ids.append(run.id)
+        return run_ids
+
+    def test_resume_late_claim_failure_rolls_back_every_reset(self) -> None:
+        """An intervening tracker correction must prevent any generation or delivery."""
+        run_ids = self.resume_run_ids()
+        with self.connection.cursor() as cursor:
+            cursor.execute("SELECT * FROM was_report_runs ORDER BY id")
+            before = cursor.fetchall()
+        original_lock = resume.lock_resume_selection
+
+        def change_after_preview(conn, selection):
+            """Simulate a second operator correcting the last note before the locks."""
+            with self.connection, self.connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE was_daily_report_tracker SET report_scan_notes = %s "
+                    "WHERE id = (SELECT source_tracker_id FROM was_report_runs WHERE id = %s)",
+                    ("Operator correction", selection[-1]),
+                )
+            return original_lock(conn, selection)
+
+        with patch.object(resume, "connect", side_effect=self.connect), patch.object(
+            resume, "configure_logging"
+        ), patch.object(
+            resume, "require_env", return_value="source@example.gov"
+        ), patch.object(
+            resume, "lock_resume_selection", side_effect=change_after_preview
+        ), patch.object(
+            resume, "run_recent_scan_reports"
+        ) as process:
+            status = resume.main(
+                [
+                    "--run-ids",
+                    ",".join(map(str, run_ids)),
+                    "--apply",
+                    "--confirm",
+                    resume.CONFIRMATION,
+                    "--send-email",
+                ]
+            )
+        self.assertEqual(status, 1)
+        process.assert_not_called()
+        with self.connection.cursor() as cursor:
+            cursor.execute("SELECT * FROM was_report_runs ORDER BY id")
+            self.assertEqual(cursor.fetchall(), before)
+            cursor.execute(
+                "SELECT report_scan_notes FROM was_daily_report_tracker ORDER BY id"
+            )
+            notes = [row[0] for row in cursor.fetchall()]
+            self.assertEqual(notes[-1], "Operator correction")
+            self.assertTrue(all("HTTPError" in note for note in notes[:-1]))
+
+    def test_resume_cleanup_respects_changed_owner_and_tracker(self) -> None:
+        """An old lease must never overwrite a replacement claim or a later note."""
+        run_ids = self.resume_run_ids()
+        originals = resume.lock_resume_selection(self.connection, tuple(run_ids))
+        claimed = []
+        for run_id in run_ids[:2]:
+            result = resume.claim_failed_creation_run_reset(
+                self.connection, run_id, commit=False
+            )
+            self.assertIsNotNone(result)
+            claimed.append(result[1])
+        self.connection.commit()
+        self.assertTrue(resume.refresh_resume_claims(self.connection, claimed))
+        with self.connection, self.connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE was_report_runs SET generation_token = %s WHERE id = %s",
+                ("replacement", run_ids[0]),
+            )
+            cursor.execute(
+                "UPDATE was_daily_report_tracker SET report_scan_notes = %s WHERE id = %s",
+                ("Operator correction", originals[run_ids[1]].tracker_id),
+            )
+        self.assertFalse(resume.refresh_resume_claims(self.connection, claimed))
+        for run in claimed:
+            self.assertFalse(
+                resume.restore_unstarted_resume(self.connection, originals[run.id], run)
+            )
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT runs.generation_token, tracker.report_scan_notes FROM was_report_runs runs "
+                "JOIN was_daily_report_tracker tracker ON tracker.id = runs.source_tracker_id "
+                "WHERE runs.id = ANY(%s) ORDER BY runs.id",
+                (run_ids[:2],),
+            )
+            self.assertEqual(
+                cursor.fetchall(),
+                [
+                    ("replacement", None),
+                    (claimed[1].generation_token, "Operator correction"),
+                ],
+            )
+
+    def test_resume_rejection_preserves_unstarted_runs(self) -> None:
+        """Keep both direct and reconciled retries eligible after an earlier rejection."""
+        self.enterContext(patch.object(analyst_summaries, "send_credential_alert"))
+        run_ids = self.resume_run_ids()
 
         def unstarted_state():
             """Compare the original leases, failure evidence and tracker notes."""

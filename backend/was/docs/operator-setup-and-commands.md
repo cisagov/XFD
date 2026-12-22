@@ -628,7 +628,7 @@ The following table is an index, not authorization to run a mutating command.
 | Preview production tmux cleanup | `make recent-scan-batch-cleanup` | Read-only eligible-session review |
 | Apply production tmux cleanup | `make recent-scan-batch-cleanup TMUX_CLEANUP_APPLY=1` | Archives and removes eligible successful sessions |
 | Controlled recipient batch | `make recent-scan-batch-assignee-test TEST_RECIPIENTS="..."` | Production database, S3, and SES writes with recipient override; no Qualys web-application deletion |
-| Refresh report tracker | `make update-tracker` | Qualys reads and tracker writes |
+| Refresh report tracker | `make update-tracker` | Qualys reads, tracker writes and a possible [SES analyst alert](#qualys-credential-alerts) on `INVALID_CREDENTIALS` |
 | Preview tracker rows | `make tracker-table DAYS_BACK=7` | Read-only |
 | Preview manual queue | `make tracker-table REPORT_STATUS=manual DAYS_BACK=7` | Read-only |
 | Review persisted report errors | `make report-errors DAYS_BACK=7` | Read-only |

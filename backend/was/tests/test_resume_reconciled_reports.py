@@ -4,7 +4,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 # Third-Party Libraries
 from was_reports.commands import resume_reconciled_reports as resume
@@ -16,7 +16,7 @@ from was_reports.qualys.qualys_client import (
 
 
 class ResumeReconciledReportsTests(unittest.TestCase):
-    """Check the full selection before making a single claim at a time."""
+    """Require every claim before generation and restore unstarted retries."""
 
     def setUp(self) -> None:
         """Isolate two eligible reconciled runs from external services."""
@@ -29,7 +29,7 @@ class ResumeReconciledReportsTests(unittest.TestCase):
             "--send-email",
         ]
         self.enterContext(patch.object(resume, "configure_logging"))
-        self.enterContext(patch.object(resume, "connect"))
+        self.connect = self.enterContext(patch.object(resume, "connect"))
         self.enterContext(
             patch.object(resume, "require_env", return_value="source@example.gov")
         )
@@ -45,6 +45,20 @@ class ResumeReconciledReportsTests(unittest.TestCase):
         self.claim = self.enterContext(
             patch.object(resume, "claim_reconciled_run_reset")
         )
+        self.originals = {
+            identifier: Mock(tracker_id=identifier) for identifier in (41, 42)
+        }
+        self.enterContext(
+            patch.object(resume, "lock_resume_selection", return_value=self.originals)
+        )
+        self.pairs = [(Mock(tag="TAG"), Mock(id=identifier)) for identifier in (41, 42)]
+        self.claim.side_effect = self.pairs
+        self.refresh = self.enterContext(
+            patch.object(resume, "refresh_resume_claims", return_value=True)
+        )
+        self.restore = self.enterContext(
+            patch.object(resume, "restore_unstarted_resume")
+        )
         self.process = self.enterContext(
             patch.object(resume, "run_recent_scan_reports")
         )
@@ -57,7 +71,7 @@ class ResumeReconciledReportsTests(unittest.TestCase):
         self.process.assert_not_called()
 
     def test_credential_rejection_stops_before_second_claim(self) -> None:
-        """Leave later leases and original failure markers untouched on exit 77."""
+        """Stop before processing the second claim and restore its original failure."""
         alert = self.enterContext(
             patch("was_reports.reporting.analyst_summaries.send_credential_alert")
         )
@@ -67,17 +81,60 @@ class ResumeReconciledReportsTests(unittest.TestCase):
         )
         self.assertIn("INVALID_CREDENTIALS", self.errors.getvalue())
         alert.assert_called_once()
-        self.claim.assert_called_once()
-        self.assertEqual(self.claim.call_args.args[1], 41)
+        self.assertEqual([item.args[1] for item in self.claim.call_args_list], [41, 42])
         self.process.assert_called_once()
+        self.assertEqual(
+            self.process.call_args.kwargs["pre_claimed_candidates"], self.pairs[:1]
+        )
+        self.restore.assert_called_once_with(
+            self.connect.return_value, self.originals[42], self.pairs[1][1]
+        )
 
     def test_claim_lost_after_preview_stops_resume(self) -> None:
-        """Do not process a run that another operator claimed after preview."""
-        self.claim.side_effect = [object(), None]
+        """A lost second claim must prevent even the first customer delivery."""
+        self.claim.side_effect = [self.pairs[0], None]
         self.process.return_value = BatchExecutionSummary(1, 1, 1, 0)
         self.assertEqual(resume.main(self.arguments), 1)
         self.assertIn("Run 42: state changed", self.errors.getvalue())
-        self.process.assert_called_once()
+        self.process.assert_not_called()
+        self.connect.return_value.commit.assert_not_called()
+        self.connect.return_value.rollback.assert_called_once()
+
+    def test_claim_exception_prevents_all_delivery(self) -> None:
+        """A database error during the second reset cannot start any report."""
+        self.claim.side_effect = [self.pairs[0], resume.PostgresError("unavailable")]
+        self.assertEqual(resume.main(self.arguments), 1)
+        self.process.assert_not_called()
+        self.connect.return_value.commit.assert_not_called()
+
+    def test_changed_target_cancels_the_selection(self) -> None:
+        """Prevent a delivery when a selected tag changes after the preview."""
+        self.pairs[1][0].tag = "OTHER"
+        self.assertEqual(resume.main(self.arguments), 1)
+        self.process.assert_not_called()
+        self.connect.return_value.rollback.assert_called_once()
+
+    def test_cleanup_failure_preserves_credential_status(self) -> None:
+        """Return 77 and warn about an unconfirmed restore without leaking details."""
+        self.process.side_effect = QualysInvalidCredentialsError()
+        self.restore.side_effect = RuntimeError("private configuration detail")
+        with patch(
+            "was_reports.reporting.analyst_summaries.send_credential_alert"
+        ) as alert, self.assertLogs(resume.LOGGER, level="WARNING") as logs:
+            self.assertEqual(
+                resume.main(self.arguments), QUALYS_INVALID_CREDENTIALS_EXIT_CODE
+            )
+        alert.assert_called_once()
+        self.assertIn("Could not restore unstarted run 42", str(logs.output))
+        self.assertNotIn("private configuration detail", str(logs.output))
+
+    def test_lost_queued_lease_stops_before_generation(self) -> None:
+        """An unconfirmed waiting lease blocks external side effects."""
+        self.refresh.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "ownership"):
+            resume.main(self.arguments)
+        self.process.assert_not_called()
+        self.assertEqual(self.restore.call_count, 2)
 
     def test_ordinary_failure_continues_and_combines_totals(self) -> None:
         """Count failed and successful reports across the single-run calls."""
@@ -87,6 +144,8 @@ class ResumeReconciledReportsTests(unittest.TestCase):
         ]
         self.assertEqual(resume.main(self.arguments), 1)
         self.assertEqual(self.claim.call_count, 2)
+        self.connect.return_value.commit.assert_called_once()
+        self.restore.assert_not_called()
         self.assertIn(
             "selected=2; generated=1; sent=1; failed=1", self.output.getvalue()
         )

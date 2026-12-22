@@ -7,6 +7,8 @@ from email.message import EmailMessage
 from email.parser import BytesParser
 from io import StringIO
 import os
+from pathlib import Path
+import shlex
 import unittest
 from unittest.mock import Mock, patch
 
@@ -146,6 +148,34 @@ class CredentialAlertTests(unittest.TestCase):
         self.send.assert_not_called()
         self.assertEqual(inventory_cli.main([]), 77)
         self.send.assert_called_once()
+
+    def test_runbook_candidate_validation_suppresses_all_email(self) -> None:
+        """Exercise the documented validation flags offline on credential rejection."""
+        runbook = (
+            Path(__file__).resolve().parents[1]
+            / "docs"
+            / "live_qualys_equivalence_runbook.md"
+        ).read_text(encoding="utf-8")
+        section = runbook.split("## Validate One Candidate Without Sending Email", 1)[1]
+        example = section.split("```bash", 1)[1].split("```", 1)[0]
+        command = shlex.split(example.replace("\\\n", " "))
+        arguments = command[command.index("was-reporting") + 1 :]
+        self.assertIn("--recent-scans", arguments)
+        with patch.object(batch_runner, "configure_logging"), patch.object(
+            batch_runner, "recover_stale_report_operations_in_db"
+        ), patch.object(batch_runner, "run_update_tracker") as refresh, patch.object(
+            batch_runner,
+            "run_recent_scan_reports",
+            side_effect=QualysInvalidCredentialsError(),
+        ) as generate:
+            self.assertEqual(
+                batch_runner.main(arguments), QUALYS_INVALID_CREDENTIALS_EXIT_CODE
+            )
+        refresh.assert_not_called()
+        self.assertFalse(generate.call_args.kwargs["send_email"])
+        self.assertTrue(generate.call_args.kwargs["dry_run_email"])
+        self.assertIn("INVALID_CREDENTIALS", self.errors.getvalue())
+        self.ses.assert_not_called()
 
     def test_archive_only_modes_remain_email_free(self) -> None:
         """Honor the menu's explicit no-email choice for one-off reports."""
