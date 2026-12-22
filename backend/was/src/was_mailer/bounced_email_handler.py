@@ -1,34 +1,28 @@
-"""CLI for emailing WAS Bounced Email reports through AWS SES."""
-
+"""CLI for processing WAS bounced emails – count & CSV only."""
+# ----------------------------------------------------------------------
+# Imports
+# ----------------------------------------------------------------------
 # Standard Python Libraries
 import argparse
 import csv
 from datetime import datetime, timedelta
-from email.message import EmailMessage
 import io
 import json
 import logging
 import os
 import sys
-from typing import List, Optional
-import uuid
+from typing import List, Optional, Tuple
 
 # Third-Party Libraries
 import psycopg2
-from was_mailer.email_reports import send_message
-from was_mailer.message import approved_analyst_recipients
-from was_mailer.ses_client import create_ses_client
 
 # First-Party Libraries
-from was_reports.data.assignees import list_active_assignee_emails_from_db
 from was_reports.utils.logging_config import configure_logging
 
 # ----------------------------------------------------------------------
 # Config & helpers
 # ----------------------------------------------------------------------
 DB_DSN = os.getenv("POSTGRES_DSN")
-TABLE_NAME = "was_bounce_records"
-
 LOGGER = logging.getLogger(__name__)
 
 
@@ -53,33 +47,54 @@ def handle_bounce(event):
     else:  # current format
         msg = event["Records"][0]["Sns"]["Message"]
 
+    # 1a. Ignores non-Bounce notifications
     if msg.get("notificationType") != "Bounce":
         return {"status": "ignored"}
 
+    # 1b. Ignores Bounce notifications without Recipients
     bounce = msg.get("bounce", {})
     recipients = bounce.get("bouncedRecipients", [])
     if not recipients:
         return {"status": "ignored"}
-
     conn = _connect()
     try:
         with conn, conn.cursor() as cur:
-            for r in recipients:
-                INSERT_QUERY = (
-                    "INSERT INTO {} "
-                    "(bounce_id, bounce_date, email_address, timestamp, bounce_type, smtp_error) "
-                    "VALUES (%s, %s, %s, %s, %s, %s) "
-                    "ON CONFLICT (email_address, timestamp) DO NOTHING"
-                ).format(TABLE_NAME)
+            # ① Store the whole bounce event
+            cur.execute(
+                """
+                INSERT INTO was_sns_bounce_payloads
+                  (message_id, feedback_id, notification_type,
+                   bounced_recipients, bounce_type, bounce_subtype, occurred_at, sent_at)
+                VALUES (%s,%s,%s,%s,%s,%s) RETURNING id
+                """,
+                (
+                    msg.get("mail", {}).get("messageId"),
+                    bounce.get("feedbackId"),
+                    msg.get("notificationType"),
+                    [r["emailAddress"] for r in recipients],
+                    bounce.get("bounceType"),
+                    bounce.get("bounceSubType"),
+                    datetime.strptime(bounce.get("timestamp"), "%Y-%m-%dT%H:%M:%S.%fZ"),
+                    datetime.strptime(
+                        msg.get("mail", {}).get("timestamp"), "%Y-%m-%dT%H:%M:%S.%fZ"
+                    ),
+                ),
+            )
+            payload_id = cur.fetchone()[0]
 
+            # ② Store each recipient
+            for r in recipients:
                 cur.execute(
-                    INSERT_QUERY,
+                    """
+                    INSERT INTO was_sns_bounce_recipient
+                      (payload_id, email_address, action, status, diagnostic_code)
+                    VALUES (%s,%s,%s,%s,%s)
+                    """,
                     (
-                        str(uuid.uuid4()),
-                        datetime.utcnow().strftime("%Y-%m-%d"),
+                        payload_id,
                         r["emailAddress"],
-                        datetime.utcnow(),
-                        bounce.get("bounceType", "Unknown"),
+                        r.get("action", "failed"),
+                        r.get("status"),
                         r.get("diagnosticCode"),
                     ),
                 )
@@ -89,168 +104,155 @@ def handle_bounce(event):
 
 
 # ----------------------------------------------------------------------
-# Build Bounced Email Message
+# Data extraction helpers
 # ----------------------------------------------------------------------
-def build_bounced_email_message(
-    target_date: str, csv_data: str, source_email: str, recipients: list[str]
-) -> EmailMessage:
-    """
-    Build a bounce report email message following the same patterns as other reports.
-
-    Args:
-        target_date: Date string for the report (e.g., "2023-11-15")
-        csv_data: CSV content of the bounce report
-        source_email: Verified SES sender email address
-        recipients: List of validated recipient emails
-
-    Returns:
-        bounce_message object ready for sending via send_message()
-    """
-    bounce_message = EmailMessage()
-    bounce_message["From"] = source_email
-    bounce_message["To"] = ", ".join(recipients)
-    bounce_message["Subject"] = "Daily Bounce Report - {}".format(target_date)
-    bounce_message.set_content(
-        "Daily Bounce Report for {}\n\n{}".format(target_date, csv_data)
+def _fetch_bounce_counts(conn, target_date: str) -> int:
+    """Return the number of bounce payloads for `target_date` (YYYY‑MM‑DD)."""
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT COUNT(*) FROM was_sns_bounce_payloads
+        WHERE to_char(occurred_at, 'YYYY-MM-DD') = %s
+        """,
+        (target_date,),
     )
-    bounce_message.add_attachment(
-        csv_data.encode("utf-8"),
-        maintype="text",
-        subtype="csv",
-        filename="bounce_report_{}.csv".format(target_date),
+    (count,) = cur.fetchone()
+    cur.close()
+    return count
+
+
+def _fetch_recipient_rows(conn, target_date: str) -> List[tuple]:
+    """
+    Return all rows from was_sns_bounce_recipient that belong to payloads on `target_date`.
+
+    The result is a list of tuples:
+    (feedback_id, email_address, status, diagnostic_code)
+    """
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT p.feedback_id,
+               r.email_address,
+               r.status,
+               r.diagnostic_code
+        FROM was_sns_bounce_recipient r
+        JOIN was_sns_bounce_payloads p ON r.payload_id = p.id
+        WHERE to_char(p.occurred_at, 'YYYY-MM-DD') = %s
+        """,
+        (target_date,),
     )
+    rows = cur.fetchall()
+    cur.close()
+    return rows
 
-    return bounce_message
 
-
-# ----------------------------------------------------------------------
-# Bounce aggregator
-# ----------------------------------------------------------------------
-def handle_aggregator(
-    source_email: str,
-    override_recipients: Optional[List[str]] = None,
-    dry_run: bool = False,
-    ses_client=None,
-    target_date: Optional[str] = None,
-) -> Optional[str]:
+def fetch_bounce_rows_for_batch(conn, batch_id: str) -> List[Tuple]:
     """
-    Triggered by a scheduled event.
+    Return all rows from was_sns_bounce_recipient that belong to a specific report batch id.
 
-    Pull bounces for ``target_date`` (YYYY-MM-DD).  If ``None``, defaults to yesterday.
-    Then build CSV and email it via SES.
+    The result is a list of tuples:
+    (feedback_id, email_address, status, diagnostic_code)
     """
-    # 1. Resolve the date string
-    if target_date is None:
-        target_date = (datetime.utcnow() - timedelta(days=1)).strftime("%Y-%m-%d")
-    else:
-        try:
-            datetime.strptime(target_date, "%Y-%m-%d")
-        except ValueError:
-            LOGGER.error("Invalid date format: %s", target_date)
-            raise ValueError("Date must be YYYY-MM-DD")
-
-    # 1. Get bounce data from database.
-    conn = _connect()
+    cur = conn.cursor()
     try:
-        SELECT_QUERY = (
-            "SELECT email_address, timestamp, bounce_type, smtp_error "
-            "FROM {} WHERE bounce_date = %s"
-        ).format(TABLE_NAME)
-
-        with conn, conn.cursor() as cur:
-            cur.execute(
-                SELECT_QUERY,
-                (target_date,),
+        cur.execute(
+            """
+            WITH report_ids AS (
+                SELECT message_id
+                FROM was_report_runs
+                WHERE batch_id = %s AND finished_at IS NOT NULL
             )
-            rows = cur.fetchall()
+            SELECT p.id, r.email_address, r.status, r.diagnostic_code
+            FROM report_ids r0
+            JOIN was_sns_bounce_payloads p ON p.ses_message_id = r0.message_id
+            JOIN was_sns_bounce_recipient r ON r.payload_id = p.id
+            ORDER BY p.occurred_at, r.email_address;
+            """,
+            (batch_id,),
+        )
+        rows = cur.fetchall()
     finally:
         conn.close()
+    return rows
 
-    if not rows:
-        LOGGER.info("No bounces for %s", target_date)
-        return None
 
-    # 2. Build CSV in memory
+def build_csv_for_recipients(rows: List[tuple]) -> str:
+    """Generate a CSV string from the recipient rows."""
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["email", "timestamp", "bounce_type", "smtp_error"])
+    # header
+    writer.writerow(["feedback_id", "email_address", "status", "diagnostic_code"])
     for row in rows:
         writer.writerow(row)
-
-    csv_data = buf.getvalue()
-
-    # 3. Get the list of active assignee emails from database
-    try:
-        analyst_emails = list_active_assignee_emails_from_db()
-    except Exception as e:
-        LOGGER.error("Error fetching assignees: %s", str(e))
-        return None
-
-    if not analyst_emails:
-        LOGGER.warning("No active assignee email addresses found")
-        return None
-
-    # 4. Validate and normalize the recipient list
-    recipients = approved_analyst_recipients(
-        analyst_emails if override_recipients is None else override_recipients
-    )
-
-    # 5. Set message
-    message = build_bounced_email_message(
-        target_date=target_date,
-        csv_data=csv_data,
-        source_email=source_email,
-        recipients=recipients,
-    )
-    if dry_run:
-        LOGGER.info(
-            "Dry run enabled; Bounced Email Report was not sent.",
-        )
-        return None
-
-    # 6. Send via SES
-    client = ses_client if ses_client is not None else create_ses_client()
-    message_id = send_message(client, message)
-    return message_id
+    return buf.getvalue()
 
 
 # ----------------------------------------------------------------------
-# Lambda entry point
+# Aggregator – now returns count & CSV
+# ----------------------------------------------------------------------
+def handle_aggregator(
+    target_date: Optional[str] = None,
+    batch_id: Optional[str] = None,  # NEW – when you want to use the runId
+) -> Tuple[int, str]:
+    """
+    Pull bounce counts and recipient CSV for `target_date` (YYYY‑MM‑DD).
+
+    If `target_date` is None, defaults to yesterday.
+    Returns: (bounce_count, csv_string)
+    """
+    # --------------------------------------------------------------
+    # 1️⃣ Decide which source to use
+    # --------------------------------------------------------------
+    if batch_id is not None:
+        # We are asked to aggregate based on the *exact* reports that were just sent in this batch.
+        rows = fetch_bounce_rows_for_batch(_connect(), batch_id)
+    else:
+        # Fall back to the original date‑based behaviour
+        if target_date is None:
+            target_date = (datetime.utcnow() - timedelta(days=1)).strftime("%Y-%m-%d")
+        else:
+            try:
+                datetime.strptime(target_date, "%Y-%m-%d")
+            except ValueError:
+                LOGGER.error("Invalid date format: %s", target_date)
+                raise ValueError("Date must be YYYY-MM-DD")
+
+        rows = _fetch_recipient_rows(_connect(), target_date)
+
+    # Count is simply the number of distinct recipients in the rows set
+    count = len({row[1] for row in rows})
+
+    csv_string = build_csv_for_recipients(rows)
+
+    return count, csv_string
+
+
+# ----------------------------------------------------------------------
+# Lambda entry point (no email)
 # ----------------------------------------------------------------------
 def lambda_handler(event, context):
-    """
-    Dispatches to the appropriate sub handler based on event shape.
-
-    - SNS → SES Bounce notification -> _handle_bounce
-    - Scheduled Event (e.g., CloudWatch rule) -> _handle_aggregator
-    """
-    # Detect Scheduled Event (no Records key)
-
+    """Dispatch to the appropriate sub handler based on event shape."""
     if "Records" not in event:
-        return handle_aggregator(source_email=os.getenv("WAS_EMAIL_SOURCE"))
+        # Scheduled event – run the aggregator
+        count, csv_str = handle_aggregator(
+            target_date=os.getenv("WAS_BOUNCE_REPORT_DATE")  # optional env var
+        )
+        return {
+            "bounce_count": count,
+            "csv_payload": csv_str,  # caller can attach this to an email
+        }
 
-    # Otherwise treat as SNS bounce notification
+    # SNS bounce notification
     return handle_bounce(event)
 
 
+# ----------------------------------------------------------------------
+# CLI Config
+# ----------------------------------------------------------------------
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
-    """Parse bounce handler CLI arguments."""
+    """Parse args for bounced email commands in CLI."""
     parser = argparse.ArgumentParser(
-        description="Handle WAS email bounces - collect and report"
-    )
-    parser.add_argument(
-        "--source-email",
-        default=os.getenv("WAS_EMAIL_SOURCE"),
-        help="Verified SES sender email address (default: WAS_EMAIL_SOURCE env var)",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Build the bounce report but don't send it",
-    )
-    parser.add_argument(
-        "--test-recipients",
-        help="Override recipient list with comma-separated emails",
+        description="Process WAS email bounces – count & CSV only"
     )
     parser.add_argument(
         "--date",
@@ -261,24 +263,14 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """CLI entry point for bounce handler."""
+    """CLI entry point."""
     configure_logging()
     args = parse_args(argv)
 
-    # Validate source email
-    if not args.source_email:
-        LOGGER.error("Source email is required (--source-email or WAS_EMAIL_SOURCE)")
-        return 1
-
     try:
-        # Process bounces
-        result = handle_aggregator(
-            source_email=args.source_email,
-            override_recipients=args.test_recipients,
-            dry_run=args.dry_run,
-            target_date=args.date,
-        )
-        LOGGER.info("Bounce processing completed: %s", result)
+        count, csv_str = handle_aggregator(target_date=args.date)
+        LOGGER.info("Bounce processing completed: %s records", count)
+        # In a real CLI you would probably write the CSV to disk or upload it.
         return 0
     except Exception as e:
         LOGGER.error("Bounce processing failed: %s", str(e))
