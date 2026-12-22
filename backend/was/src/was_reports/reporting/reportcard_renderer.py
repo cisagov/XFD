@@ -20,6 +20,13 @@ def render_reportcard_section(story: list, model: WasReportModel) -> None:
         story: Platypus story list to append elements to
         model: WasReportModel with report card data and chart paths
     """
+    # Third-Party Libraries
+    from reportlab.platypus import NextPageTemplate, PageBreak
+
+    # Ensure report card is on its own page
+    story.append(NextPageTemplate("ContentPage"))
+    story.append(PageBreak())
+
     card_data = model.report_card
     charts = model.charts
 
