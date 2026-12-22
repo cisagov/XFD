@@ -20,6 +20,12 @@ def render_methodology_section(story: list, model: WasReportModel) -> None:
         story: Platypus story list to append elements to
         model: WasReportModel with report data
     """
+    # Third-Party Libraries
+    from reportlab.platypus import NextPageTemplate, PageBreak
+
+    # Ensure methodology is on its own page
+    story.append(NextPageTemplate("ContentPage"))
+    story.append(PageBreak())
     # Style for section heading
     heading_style = ParagraphStyle(
         name="MethodologyHeading",
