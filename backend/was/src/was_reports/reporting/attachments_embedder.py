@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 
 # Third-Party Libraries
+import pikepdf
 from was_reports.reporting.report_model import WasReportModel
 
 logger = logging.getLogger(__name__)
@@ -112,6 +113,69 @@ def embed_attachments_in_pdf(pdf_path: Path, model: WasReportModel) -> Path:
         raise
 
     return pdf_path
+
+
+def _add_file_attachment_annotations(pdf, attachment_filenames: list, page_index: int = -1) -> None:
+    """
+    Add clickable file attachment annotations to a PDF page.
+
+    Creates FileAttachment annotations for each embedded file on the specified page.
+    These appear as clickable paper clip icons in PDF readers.
+
+    Args:
+        pdf: pikepdf.Pdf object (opened with allow_overwriting_input=True)
+        attachment_filenames: List of filenames that are embedded in the PDF
+        page_index: Which page to add annotations to (-1 for last page)
+    """
+    if not attachment_filenames or page_index >= len(pdf.pages):
+        return
+
+    try:
+        page = pdf.pages[page_index]
+
+        # Initialize annotations array if it doesn't exist
+        if "/Annots" not in page:
+            page["/Annots"] = pikepdf.Array()
+
+        # Standard positions for annotations (left margin near filenames)
+        page_height = float(page["/MediaBox"][3]) if "/MediaBox" in page else 792
+        page_width = float(page["/MediaBox"][2]) if "/MediaBox" in page else 612
+
+        # Place annotations on left margin, aligned with each filename
+        # Each attachment entry contains: title (~20pt) + description (~20pt) + filename (~20pt) + spacer (~11pt) = ~71pt
+        x_position = 54  # ~0.75 inches from left edge (54 points)
+        y_start = page_height - 285   # Start at first filename (approximately 3.96 inches from top)
+        y_spacing = 71                # ~1 inch between annotations (71 points) = entry height
+
+        for idx, filename in enumerate(attachment_filenames):
+            y_position = y_start - (idx * y_spacing)
+
+            # Create file attachment annotation using raw PDF dictionary
+            try:
+                # Reference to the embedded file data
+                file_ref = pdf.attachments[filename].obj
+
+                # Create annotation dictionary
+                annotation = pikepdf.Dictionary(
+                    Type=pikepdf.Name.Annot,
+                    Subtype=pikepdf.Name.FileAttachment,
+                    Rect=[x_position, y_position, x_position + 12, y_position + 12],
+                    Contents=filename,
+                    Name=pikepdf.Name.Paperclip,
+                    FS=pikepdf.Dictionary(
+                        Type=pikepdf.Name.Filespec,
+                        F=filename,
+                        EF=pikepdf.Dictionary(F=file_ref),
+                    ),
+                )
+
+                page["/Annots"].append(annotation)
+                logger.debug(f"Added annotation for: {filename}")
+            except Exception as e:
+                logger.warning(f"Failed to add annotation for {filename}: {e}")
+                continue
+    except Exception as e:
+        logger.warning(f"Failed to add file attachment annotations: {e}")
 
 
 def get_embedded_attachments(pdf_path: Path) -> dict:

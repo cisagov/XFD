@@ -111,8 +111,20 @@ def _on_content_page(canvas, doc) -> None:
 class WasDocTemplate(BaseDocTemplate):
     """Document template for WAS reports with cover, TOC, and content layouts."""
 
-    def __init__(self, filename: str, asset_directory: Path, **kwargs):
+    def __init__(
+        self,
+        filename: str,
+        asset_directory: Path,
+        title: str = "WAS Report",
+        author: str = "CISA",
+        subject: str = "Web Application Security Assessment Report",
+        **kwargs
+    ):
         self.asset_directory = asset_directory
+        # Add PDF metadata
+        kwargs.setdefault('title', title)
+        kwargs.setdefault('author', author)
+        kwargs.setdefault('subject', subject)
         BaseDocTemplate.__init__(self, filename, **kwargs)
         self.pagesize = letter
         self._build_page_templates()
@@ -185,8 +197,14 @@ def render_report_pdf(filename: str, model, asset_directory: Path) -> Path:
     # Register fonts
     register_fonts(asset_directory)
 
-    # Create document template
-    doc = WasDocTemplate(filename, asset_directory)
+    # Create document template with metadata
+    doc = WasDocTemplate(
+        filename,
+        asset_directory,
+        title=f"WAS Report - {model.cover.org_name}",
+        author="CISA",
+        subject=f"Web Application Security Assessment Report for {model.cover.org_name}",
+    )
 
     # Build story with sections
     story: list[Any] = []
