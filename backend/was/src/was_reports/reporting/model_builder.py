@@ -76,7 +76,7 @@ def build_report_model(
         attachments.append(
             Attachment(
                 title="Findings List",
-                filename=template_data["DetailsCSV"],
+                filename=f"1-{template_data['DetailsCSV']}",
                 file_path=output_directory / template_data["DetailsCSV"],
                 description="Detailed breakdown of all vulnerabilities, including payloads, recommended solutions, and other detection data.",
             )
@@ -87,7 +87,7 @@ def build_report_model(
         attachments.append(
             Attachment(
                 title="Vulnerabilities by Webapp and Severity",
-                filename=template_data["VulnCSV"],
+                filename=f"2-{template_data['VulnCSV']}",
                 file_path=output_directory / template_data["VulnCSV"],
                 description="Provides a count of vulnerabilities per web application.",
             )
@@ -98,7 +98,7 @@ def build_report_model(
         attachments.append(
             Attachment(
                 title="Links Crawled",
-                filename=template_data["LinksCrawled"],
+                filename=f"3-{template_data['LinksCrawled']}",
                 file_path=output_directory / template_data["LinksCrawled"],
                 description="List of which links were found during the discovery process.",
             )
@@ -109,7 +109,7 @@ def build_report_model(
         attachments.append(
             Attachment(
                 title="Links Rejected",
-                filename=template_data["LinksRejected"],
+                filename=f"4-{template_data['LinksRejected']}",
                 file_path=output_directory / template_data["LinksRejected"],
                 description="List of which links were rejected during the discovery process.",
             )
@@ -120,7 +120,7 @@ def build_report_model(
         attachments.append(
             Attachment(
                 title="Social Security, Credit Cards, and Emails",
-                filename=template_data["EmailsFound"],
+                filename=f"5-{template_data['EmailsFound']}",
                 file_path=output_directory / template_data["EmailsFound"],
                 description="List of credit card patterns, social security patterns, and email addresses found on webpages.",
             )
@@ -131,7 +131,7 @@ def build_report_model(
         attachments.append(
             Attachment(
                 title="Information Gathered List",
-                filename=template_data["InfoCSV"],
+                filename=f"6-{template_data['InfoCSV']}",
                 file_path=output_directory / template_data["InfoCSV"],
                 description="Detailed breakdown of all informational findings.",
             )
@@ -141,7 +141,7 @@ def build_report_model(
     attachments.append(
         Attachment(
             title="Frequently Asked Questions",
-            filename="CISA-WAS-FAQ.pdf",
+            filename="7-CISA-WAS-FAQ.pdf",
             file_path=asset_directory / "assets" / "CISA-WAS-FAQ.pdf",
             description="List of frequently asked questions and answers about the WAS service.",
         )
@@ -158,7 +158,7 @@ def build_report_model(
             # Simple extraction: look for details*.pdf
             detail_pdf = Attachment(
                 title="Details PDF",
-                filename="details.pdf",
+                filename="8-details.pdf",
                 file_path=output_directory / "details.pdf",
                 description="Graphical PDF version of Attachment 1: Findings List",
             )
