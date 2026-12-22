@@ -453,6 +453,9 @@ def recover_run(
                 error,
             )
         if isinstance(error, QualysInvalidCredentialsError):
+            # Credentials are shared across all runs. Record this run's failure
+            # and let the batch loop record every remaining interrupted run before
+            # the caller re-raises, so no claims are left in an ambiguous state.
             credential_error = error
         else:
             print(

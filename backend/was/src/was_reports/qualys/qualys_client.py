@@ -96,7 +96,7 @@ def qualys_command(
         try:
             return command(*args, **kwargs)
         except QualysInvalidCredentialsError as error:
-            sys.stderr.write(f"{error}\n")
+            sys.stderr.write("{}\n".format(error))
             return QUALYS_INVALID_CREDENTIALS_EXIT_CODE
 
     return run_command

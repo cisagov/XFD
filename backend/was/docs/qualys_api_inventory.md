@@ -213,6 +213,21 @@ blocker.
 - A read-safe operation retries one HTTP `401` response once after
   `WAS_QUALYS_AUTH_RETRY_DELAY_SECONDS`. A second HTTP `401` fails immediately
   so persistent credential or account failures remain visible.
+- Any Qualys API response — including HTTP error response bodies and streaming
+  report downloads — that contains `<responseCode>INVALID_CREDENTIALS</responseCode>`
+  as a direct child of a `<ServiceResponse>` root raises
+  `QualysInvalidCredentialsError` immediately with no retries. The error message
+  identifies the credential failure explicitly and instructs the operator to
+  verify `WAS_QUALYS_USERNAME` and `WAS_QUALYS_PASSWORD` before retrying. Every
+  CLI entry point decorated with `qualys_command` writes this message to stderr
+  and exits with code `77` (`QUALYS_INVALID_CREDENTIALS_EXIT_CODE`) so that
+  parent coordinators and capacity workers can detect and propagate the failure
+  without misreading it as a generic subprocess error. The private Qualys error
+  detail is not logged or included in the exception message.
+- If `INVALID_CREDENTIALS` is received during create-timeout reconciliation,
+  the error is re-raised as `QualysInvalidCredentialsError(creation_uncertain=True)`
+  to preserve the `CREATE_REQUESTED` marker in the database. Operators must
+  reconcile the report before retrying.
 - Retries use capped exponential backoff with jitter. A Qualys `Retry-After`
   response is honored up to `WAS_QUALYS_RETRY_MAX_DELAY_SECONDS`.
 - Qualys create, update, ignore, and delete operations remain single-attempt to
