@@ -69,8 +69,10 @@ def render_methodology_section(story: list, model: WasReportModel) -> None:
     # Add spacing at top (reduced)
     story.append(Spacer(1, 0.1 * inch))
 
-    # Methodology heading
-    methodology_heading = Paragraph("Methodology", heading_style)
+    # Methodology heading with TOC anchor
+    methodology_heading = Paragraph(
+        '<a name="section-methodology"/>Methodology', heading_style
+    )
     story.append(methodology_heading)
     story.append(Spacer(1, 0.1 * inch))
 

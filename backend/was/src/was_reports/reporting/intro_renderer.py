@@ -59,8 +59,10 @@ def render_intro_section(story: list, model: WasReportModel) -> None:
     # Add spacing at top
     story.append(Spacer(1, 0.15 * inch))
 
-    # Introduction heading
-    intro_heading = Paragraph("Introduction", heading_style)
+    # Introduction heading with TOC anchor
+    intro_heading = Paragraph(
+        '<a name="section-introduction"/>Introduction', heading_style
+    )
     story.append(intro_heading)
     story.append(Spacer(1, 0.1 * inch))
 
@@ -88,8 +90,10 @@ def render_intro_section(story: list, model: WasReportModel) -> None:
     story.append(intro_para_2)
     story.append(Spacer(1, 0.15 * inch))
 
-    # How to Use section heading
-    howtouse_heading = Paragraph("How to Use This Report", heading_style)
+    # How to Use section heading with TOC anchor
+    howtouse_heading = Paragraph(
+        '<a name="section-how-to-use"/>How to Use This Report', heading_style
+    )
     story.append(howtouse_heading)
     story.append(Spacer(1, 0.08 * inch))
 

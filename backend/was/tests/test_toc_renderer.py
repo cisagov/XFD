@@ -64,10 +64,11 @@ class TestRenderTocPage:
 
     def test_toc_entries_defined(self):
         """TOC_ENTRIES should be properly defined."""
-        assert len(TOC_ENTRIES) == 4, "Should have 4 TOC entries"
+        assert len(TOC_ENTRIES) == 5, "Should have 5 TOC entries"
 
         # Check entry names
         entry_names = [entry[0] for entry in TOC_ENTRIES]
+        assert "Introduction" in entry_names
         assert "How to Use this Report" in entry_names
         assert "Methodology" in entry_names
         assert "Report Card" in entry_names
@@ -150,6 +151,7 @@ class TestRenderTocPage:
         entry_names = [entry[0] for entry in TOC_ENTRIES]
 
         # Check order
+        intro_idx = entry_names.index("Introduction")
         how_to_idx = entry_names.index("How to Use this Report")
         methodology_idx = entry_names.index("Methodology")
         report_card_idx = entry_names.index("Report Card")
@@ -157,5 +159,5 @@ class TestRenderTocPage:
 
         # Verify logical order
         assert (
-            how_to_idx < methodology_idx < report_card_idx < attachments_idx
+            intro_idx < how_to_idx < methodology_idx < report_card_idx < attachments_idx
         ), "TOC entries should be in logical reading order"

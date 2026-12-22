@@ -16,11 +16,13 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
+from reportlab.platypus.tableofcontents import TableOfContents
 from was_reports.reporting import report_styles as styles
 from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import WasReportModel
 
 # TOC entries: (title, internal_anchor_name)
+# Anchors must match the names used in section headings
 TOC_ENTRIES = [
     ("Introduction", "section-introduction"),
     ("How to Use this Report", "section-how-to-use"),
@@ -85,6 +87,11 @@ def render_toc_page(
 
     # Add spacing after title
     story.append(Spacer(1, 0.3 * inch))
+
+    # Note: Static page numbers below are based on standard report layout
+    # (Cover=1, TOC=2, then content sections). These may shift if content grows.
+    # TODO: If layout changes frequently, consider post-processing PDF to calculate
+    # actual page numbers or use a two-pass rendering approach.
 
     # Page numbers for each section (starting from page 3)
     section_pages = {

@@ -46,8 +46,10 @@ def render_reportcard_section(
     # Add spacing at top
     story.append(Spacer(1, 0.2 * inch))
 
-    # Report Card heading
-    reportcard_heading = Paragraph("Report Card", heading_style)
+    # Report Card heading with TOC anchor
+    reportcard_heading = Paragraph(
+        '<a name="section-report-card"/>Report Card', heading_style
+    )
     story.append(reportcard_heading)
     story.append(Spacer(1, 0.15 * inch))
 

@@ -73,8 +73,10 @@ def render_attachments_section(story: list, model: WasReportModel) -> None:
     # Minimal top spacing
     story.append(Spacer(1, 0.1 * inch))
 
-    # Attachments heading
-    attachments_heading = Paragraph("Attachments", heading_style)
+    # Attachments heading with TOC anchor
+    attachments_heading = Paragraph(
+        '<a name="section-attachments"/>Attachments', heading_style
+    )
     story.append(attachments_heading)
     story.append(Spacer(1, 0.08 * inch))
 
