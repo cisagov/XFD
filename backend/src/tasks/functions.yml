@@ -294,6 +294,7 @@ peScanController:
       Resource: '*'
     - Effect: Allow
       Action:
+        - ecs:ListTasks
         - ecs:RunTask
         - ecs:DescribeTasks
       Resource: '*'
