@@ -83,7 +83,7 @@ def render_attachments_section(story: list, model: WasReportModel) -> None:
         "Below are the relevant attachments that provide additional technical details and a more in-depth view of your "
         "vulnerability findings.<br/><br/>"
         "To access the attachments embedded within the report, <b>open the report with a dedicated PDF reader</b> "
-        "(such as Adobe Acrobat), and <b>double-click</b> on the paper clip icon or file name."
+        "(such as Adobe Acrobat) and use the <b>Attachments panel</b> to view and download the files."
     )
     intro_para = Paragraph(intro_text, intro_style)
     story.append(intro_para)
