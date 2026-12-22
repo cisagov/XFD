@@ -65,18 +65,27 @@ LOGGER.setLevel(logging.INFO)
 VISIBILITY_TIMEOUT_SECONDS = 18000
 
 SCAN_CATALOG = {
-    "db_backup": {"scan": "db_backup", "count": 1},
-    "dnsmonitor": {"scan": "dnsmonitor", "count": 1},
-    "dnstwist": {"scan": "dnstwist", "count": 142},
+    "db_backup": {"scan": "db_backup", "count": 1, "max_workers": 1},
+    "dnsmonitor": {"scan": "dnsmonitor", "count": 1, "max_workers": 1},
+    "dnstwist": {"scan": "dnstwist", "count": 10, "max_workers": 10},
     # Default high so unspecified COUNT uses all valid Flare keys (clamped later).
-    "flare_creds": {"scan": "flare_creds", "count": 50},
-    "flare_events": {"scan": "flare_events", "count": 50},
-    "flare_ident_prune": {"scan": "flare_ident_prune", "count": 1},
-    "flare_ident_refresh": {"scan": "flare_ident_refresh", "count": 1},
-    "intelx": {"scan": "intelx", "count": 10},
-    "shodan": {"scan": "shodan", "count": 3, "apiKeys": ""},
-    "shodan_top_cves": {"scan": "shodan_top_cves", "count": 3, "apiKeys": ""},
-    "ip_status_refresh": {"scan": "ip_status_refresh", "count": 1},
+    "flare_creds": {"scan": "flare_creds", "count": 2, "max_workers": 4},
+    "flare_events": {"scan": "flare_events", "count": 4, "max_workers": 4},
+    "flare_ident_prune": {"scan": "flare_ident_prune", "count": 1, "max_workers": 1},
+    "flare_ident_refresh": {
+        "scan": "flare_ident_refresh",
+        "count": 1,
+        "max_workers": 1,
+    },
+    "intelx": {"scan": "intelx", "count": 2, "max_workers": 2},
+    "shodan": {"scan": "shodan", "count": 1, "apiKeys": "", "max_workers": 1},
+    "shodan_top_cves": {
+        "scan": "shodan_top_cves",
+        "count": 1,
+        "apiKeys": "",
+        "max_workers": 1,
+    },
+    "ip_status_refresh": {"scan": "ip_status_refresh", "count": 1, "max_workers": 1},
 }
 
 ORG_BATCH_SHORTCUTS = frozenset({"all", "DEMO"})
