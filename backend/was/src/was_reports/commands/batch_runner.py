@@ -12,7 +12,7 @@ import subprocess  # nosec B404
 import sys
 from tempfile import TemporaryDirectory, gettempdir
 from time import monotonic
-from typing import List, Optional, cast
+from typing import Callable, List, Optional, cast
 from uuid import uuid4
 
 # Third-Party Libraries
@@ -473,6 +473,7 @@ def run_recent_scan_reports(
     recovery_causes: dict[int, str] | None = None,
     pre_claimed_candidates: list[tuple[TrackerReportCandidate, ReportRun]]
     | None = None,
+    on_pre_claimed_start: Callable[[ReportRun], None] | None = None,
 ) -> BatchExecutionSummary:
     """Generate and deliver reports for recent tracker rows with delivery gaps.
 
@@ -480,6 +481,8 @@ def run_recent_scan_reports(
     bypassed entirely. Each (TrackerReportCandidate, ReportRun) pair must
     already be claimed to running state by the caller. Use this path for runs
     that were reset by claim_reconciled_run_reset after Qualys reconciliation.
+    on_pre_claimed_start releases a run from the caller's recovery list when
+    its generation or notification attempt begins, after preflight checks.
     """
     pre_claimed_map: dict[int, ReportRun] = {}
     capacity_continuation = False
@@ -682,6 +685,8 @@ def run_recent_scan_reports(
                 attempt_report_run_id = report_run.id
                 run_context = bind_logging_context(report_run_id=report_run.id)
                 attempt_started = monotonic()
+                if on_pre_claimed_start is not None and candidate.id in pre_claimed_map:
+                    on_pre_claimed_start(report_run)
                 if candidate.template in NO_REPORT_TEMPLATES:
                     try:
                         complete_report_run_by_id(

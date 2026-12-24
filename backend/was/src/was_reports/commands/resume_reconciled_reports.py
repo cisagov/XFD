@@ -260,7 +260,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 message = "Run {}: claimed.".format(run_id)
                 print(message)
                 LOGGER.info("%s", message)
-                waiting = pending
                 summary = run_recent_scan_reports(
                     resource_root=arguments.resource_root,
                     python_executable=sys.executable,
@@ -273,6 +272,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     continue_on_error=True,
                     retry_ready_emails=False,
                     pre_claimed_candidates=[result],
+                    on_pre_claimed_start=waiting.remove,
                 )
                 generated_count += summary.generated
                 sent_count += summary.sent

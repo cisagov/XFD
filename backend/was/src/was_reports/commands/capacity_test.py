@@ -483,8 +483,8 @@ def continuation_status(identifiers, batch_id):
     return result
 
 
-def stop_process(process):
-    """Stop an isolated subprocess group, tolerating concurrent process exit."""
+def stop_process(process) -> bool:
+    """Stop an isolated process group and report whether the child exited."""
     for signal_number, timeout in ((signal.SIGTERM, 30), (signal.SIGKILL, 5)):
         try:
             os.killpg(process.pid, signal_number)
@@ -492,9 +492,10 @@ def stop_process(process):
             pass
         try:
             process.wait(timeout=timeout)
-            return
+            return True
         except subprocess.TimeoutExpired:
             continue
+    return False
 
 
 def phase_environment(role: str, phase: str) -> dict[str, str]:
@@ -541,8 +542,8 @@ def _stop_workers(workers, backend: str, *, concurrent: bool) -> list[str]:
         try:
             if backend == "docker":
                 worker.stop()
-            elif worker.poll() is None:
-                stop_process(worker)
+            elif worker.poll() is None and not stop_process(worker):
+                return "TimeoutExpired"
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             return type(error).__name__
         return None

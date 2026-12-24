@@ -3,12 +3,13 @@
 # Standard Python Libraries
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 # Third-Party Libraries
+from was_reports.commands import batch_runner
 from was_reports.commands import resume_reconciled_reports as resume
-from was_reports.commands.batch_runner import BatchExecutionSummary
 from was_reports.qualys.qualys_client import (
     QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
     QualysInvalidCredentialsError,
@@ -51,7 +52,13 @@ class ResumeReconciledReportsTests(unittest.TestCase):
         self.enterContext(
             patch.object(resume, "lock_resume_selection", return_value=self.originals)
         )
-        self.pairs = [(Mock(tag="TAG"), Mock(id=identifier)) for identifier in (41, 42)]
+        self.pairs = [
+            (
+                Mock(id=identifier, tag="TAG", template="Standard", qualys_error=None),
+                Mock(id=identifier),
+            )
+            for identifier in (41, 42)
+        ]
         self.claim.side_effect = self.pairs
         self.refresh = self.enterContext(
             patch.object(resume, "refresh_resume_claims", return_value=True)
@@ -59,8 +66,57 @@ class ResumeReconciledReportsTests(unittest.TestCase):
         self.restore = self.enterContext(
             patch.object(resume, "restore_unstarted_resume")
         )
+        self.enterContext(patch.dict(os.environ, {"WAS_ANALYST_BATCH_ID": ""}))
+        self.enterContext(
+            patch.object(batch_runner, "touch_report_run_by_id", return_value=True)
+        )
+        self.enterContext(patch.object(batch_runner, "complete_report_run_by_id"))
+        self.enterContext(patch.object(batch_runner, "fail_report_run_by_id"))
+        self.generate = self.enterContext(
+            patch.object(batch_runner, "generate_report_output")
+        )
+        self.send = self.enterContext(
+            patch.object(batch_runner, "send_report_run_email")
+        )
         self.process = self.enterContext(
-            patch.object(resume, "run_recent_scan_reports")
+            patch.object(
+                resume,
+                "run_recent_scan_reports",
+                wraps=batch_runner.run_recent_scan_reports,
+            )
+        )
+
+    def test_cancelled_before_first_attempt_restores_entire_selection(self) -> None:
+        """An interruption at runner entry leaves both original failures retryable."""
+        with patch.object(
+            batch_runner,
+            "raise_if_operation_cancelled",
+            side_effect=resume.OperationCancelledError,
+        ), self.assertRaises(resume.OperationCancelledError):
+            resume.main(self.arguments)
+        self.generate.assert_not_called()
+        self.send.assert_not_called()
+        self.assertEqual(
+            self.restore.call_args_list,
+            [
+                call(self.connect.return_value, self.originals[run.id], run)
+                for candidate, run in self.pairs
+            ],
+        )
+
+    def test_second_preflight_failure_restores_only_unstarted_run(self) -> None:
+        """Do not roll back a delivered report if the next runner fails during setup."""
+        with patch.object(
+            batch_runner,
+            "log_preflight_summary",
+            side_effect=[None, RuntimeError("setup")],
+        ), self.assertRaises(RuntimeError):
+            resume.main(self.arguments)
+        self.generate.assert_called_once()
+        self.send.assert_called_once()
+        self.assertEqual(self.send.call_args.kwargs["report_run_id"], 41)
+        self.restore.assert_called_once_with(
+            self.connect.return_value, self.originals[42], self.pairs[1][1]
         )
 
     def test_blocked_selection_prevents_all_claims(self) -> None:
@@ -75,7 +131,7 @@ class ResumeReconciledReportsTests(unittest.TestCase):
         alert = self.enterContext(
             patch("was_reports.reporting.analyst_summaries.send_credential_alert")
         )
-        self.process.side_effect = QualysInvalidCredentialsError()
+        self.generate.side_effect = QualysInvalidCredentialsError()
         self.assertEqual(
             resume.main(self.arguments), QUALYS_INVALID_CREDENTIALS_EXIT_CODE
         )
@@ -93,7 +149,6 @@ class ResumeReconciledReportsTests(unittest.TestCase):
     def test_claim_lost_after_preview_stops_resume(self) -> None:
         """A lost second claim must prevent even the first customer delivery."""
         self.claim.side_effect = [self.pairs[0], None]
-        self.process.return_value = BatchExecutionSummary(1, 1, 1, 0)
         self.assertEqual(resume.main(self.arguments), 1)
         self.assertIn("Run 42: state changed", self.errors.getvalue())
         self.process.assert_not_called()
@@ -116,7 +171,7 @@ class ResumeReconciledReportsTests(unittest.TestCase):
 
     def test_cleanup_failure_preserves_credential_status(self) -> None:
         """Return 77 and warn about an unconfirmed restore without leaking details."""
-        self.process.side_effect = QualysInvalidCredentialsError()
+        self.generate.side_effect = QualysInvalidCredentialsError()
         self.restore.side_effect = RuntimeError("private configuration detail")
         with patch(
             "was_reports.reporting.analyst_summaries.send_credential_alert"
@@ -138,10 +193,7 @@ class ResumeReconciledReportsTests(unittest.TestCase):
 
     def test_ordinary_failure_continues_and_combines_totals(self) -> None:
         """Count failed and successful reports across the single-run calls."""
-        self.process.side_effect = [
-            BatchExecutionSummary(1, 0, 0, 1),
-            BatchExecutionSummary(1, 1, 1, 0),
-        ]
+        self.generate.side_effect = [RuntimeError("generation failed"), "second.pdf"]
         self.assertEqual(resume.main(self.arguments), 1)
         self.assertEqual(self.claim.call_count, 2)
         self.connect.return_value.commit.assert_called_once()

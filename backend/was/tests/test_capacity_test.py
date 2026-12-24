@@ -286,6 +286,12 @@ class CapacityTestTests(unittest.TestCase):
         self.check_credential_shutdown(claims_clear=None)
         self.check_credential_shutdown(claims_clear=True, stop_failed=True)
 
+    def test_process_shutdown_timeout_defers_finalization(self):
+        """Keep the batch open even with clear claims if both process waits expire."""
+        self.check_credential_shutdown(
+            claims_clear=True, stop_failed=True, backend="process"
+        )
+
     def test_coordinator_alerts_even_when_final_summary_is_deferred(self):
         """Two worker rejections yield one scoped alert without a final summary."""
         run_id = self.arguments().run_id
@@ -372,18 +378,22 @@ class CapacityTestTests(unittest.TestCase):
         self.assertEqual(phases.call_count, 2)
 
     def check_credential_shutdown(
-        self, *, claims_clear: bool | None, stop_failed=False
+        self, *, claims_clear: bool | None, stop_failed=False, backend="docker"
     ):
         """Check cancellation, delivery suppression and the saved recovery state."""
         arguments = self.arguments(apply=True)
         arguments.workers = 2
-        arguments.worker_backend = "docker"
+        arguments.worker_backend = backend
         arguments.run_mode = "production"
         arguments.expected_candidates = 1
         pending = MagicMock()
-        pending.poll.side_effect = [None, None, None]
+        pending.poll.return_value = None
         rejected = MagicMock()
-        rejected.poll.side_effect = [None, QUALYS_INVALID_CREDENTIALS_EXIT_CODE]
+        rejected.poll.side_effect = [
+            None,
+            QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+            QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+        ]
         peer_stopped = Event()
 
         def await_peer_stop():
@@ -394,6 +404,10 @@ class CapacityTestTests(unittest.TestCase):
 
         pending.stop.side_effect = await_peer_stop
         rejected.stop.side_effect = peer_stopped.set
+        if backend == "process" and stop_failed:
+            pending.wait.side_effect = capacity_test.subprocess.TimeoutExpired(
+                "worker", 5
+            )
         with TemporaryDirectory() as directory, patch(
             "was_reports.utils.capacity_telemetry.resource_monitor",
             return_value=nullcontext(),
@@ -414,7 +428,13 @@ class CapacityTestTests(unittest.TestCase):
         ) as sleep, patch(
             "was_reports.utils.capacity_workers.launch_docker_worker",
             side_effect=[pending, rejected],
-        ):
+        ), patch.object(
+            capacity_test.subprocess, "Popen", side_effect=[pending, rejected]
+        ), patch.object(
+            capacity_test.os, "killpg"
+        ), patch.object(
+            capacity_test, "notify_credential_failure"
+        ) as notify:
             if claims_clear is None:
                 database.side_effect = OperationalError("Connection unavailable")
             else:
@@ -424,6 +444,7 @@ class CapacityTestTests(unittest.TestCase):
                 cursor.fetchone.return_value = (claims_clear,)
             with self.assertRaises(QualysInvalidCredentialsError):
                 capacity_test.execute_trial(arguments, None, Path(directory))
+            notify.assert_called_once_with()
             sleep.assert_called_once()
             if claims_clear and not stop_failed:
                 finish.assert_called_once()
@@ -432,12 +453,18 @@ class CapacityTestTests(unittest.TestCase):
                 finish.assert_not_called()
                 result = json.loads((Path(directory) / "result.json").read_text())
                 self.assertTrue(result["finalization_deferred"])
+                if backend == "process" and stop_failed:
+                    self.assertEqual(pending.wait.call_count, 2)
+                    self.assertEqual(
+                        result["worker_cleanup_errors"], ["TimeoutExpired"]
+                    )
                 self.assertFalse(result["summary_succeeded"])
                 self.assertFalse(
                     any("final" in phase.args[0] for phase in phases.call_args_list)
                 )
-            pending.stop.assert_called_once()
-            rejected.stop.assert_called_once()
+            if backend == "docker":
+                pending.stop.assert_called_once()
+                rejected.stop.assert_called_once()
             self.assertFalse(
                 any(
                     "was_mailer.email_reports" in phase.args[0]
@@ -882,6 +909,20 @@ class CapacityTestTests(unittest.TestCase):
         process = MagicMock()
         capacity_test.stop_process(process)
         process.wait.assert_called_once_with(timeout=30)
+
+    @patch.object(capacity_test.os, "killpg")
+    def test_process_shutdown_confirmed_after_escalation(self, killpg):
+        """A confirmed exit after the second signal permits normal cleanup."""
+        process = MagicMock()
+        process.poll.return_value = None
+        process.wait.side_effect = [
+            capacity_test.subprocess.TimeoutExpired("worker", 30),
+            -9,
+        ]
+        self.assertEqual(
+            capacity_test._stop_workers([process], "process", concurrent=False), []
+        )
+        self.assertEqual(killpg.call_count, 2)
 
     @patch.object(capacity_test, "stop_process")
     @patch.object(capacity_test.subprocess, "Popen")
