@@ -459,12 +459,21 @@ Production Qualys clients use the three `WAS_QUALYS_*` values directly and do
 not create or read `was_config.txt`. Daily tracker, customer data, and
 special-case XLSX paths are no longer required by the active tracker workflow.
 
-Qualys read operations retry transient connection failures, timeouts, HTTP
-`429`, and selected HTTP `5xx` responses. Retries use capped exponential
+If Qualys returns `INVALID_CREDENTIALS`, WAS stops the task immediately
+without retrying, even on HTTP `200` or `401`. The command exits with code
+`77` and explains that the password is likely expired or incorrect. Verify
+`WAS_QUALYS_USERNAME` and `WAS_QUALYS_PASSWORD` before attempting any more
+Qualys API tasks. WAS also attempts a dedicated
+[analyst alert](docs/operator-setup-and-commands.md#qualys-credential-alerts)
+when it receives this code. WAS cannot predict when a password will expire.
+
+Qualys read operations retry transient connection failures, timeouts,
+HTTP `429`, and selected HTTP `5xx` responses unless Qualys rejects the
+credentials. Retries use capped exponential
 backoff with jitter and honor `Retry-After` up to the configured maximum delay.
-Read-safe operations also retry one HTTP `401` response once after
-`WAS_QUALYS_AUTH_RETRY_DELAY_SECONDS`; a repeated HTTP `401` fails so invalid
-credentials remain visible. Mutating operations never receive this retry.
+Read-safe operations retry an HTTP `401` without `INVALID_CREDENTIALS` once
+after `WAS_QUALYS_AUTH_RETRY_DELAY_SECONDS`. A second HTTP `401` fails
+immediately. Mutating operations never receive this retry.
 Create, update, ignore, and delete operations are never blindly retried because
 repeating them could duplicate or alter Qualys state. Every generated report
 uses a unique name containing its database run ID. If a create response times
@@ -676,8 +685,10 @@ docker run --rm \
   --send-email
 ```
 
-Generate a local PDF without S3 upload, SES delivery, or tracker updates only
-when performing development or report comparison:
+For development or report comparison, `was-reports` generates a local PDF
+without uploading it to S3, emailing the report, or updating the tracker.
+On `INVALID_CREDENTIALS`, it still attempts a separate
+[analyst alert](docs/operator-setup-and-commands.md#qualys-credential-alerts) through SES.
 
 ```bash
 docker run --rm \
@@ -1148,12 +1159,19 @@ the same stakeholder cannot run concurrently. A shared stakeholder-tag advisory
 lock serializes tracker writes and report claims, and the claim rechecks that it
 still represents the newest eligible execution. Existing unique database claims
 prevent duplicate tracker-row report runs. A worker emails each report after successful
-S3 archival. After all workers exit, one mailer container retries any remaining
-completed deliveries and one mailer container sends the shared final analyst
+S3 archival. After a normal worker shutdown, one mailer container retries
+remaining completed deliveries and another sends the shared final analyst
 summary. A separate shared summary is sent after tracker refresh and preflight.
 Reduce the worker count if Qualys throttling or account-level capacity becomes
 visible. The documented 2,000-request-per-hour Qualys limit still applies to the
 combined worker pool.
+
+If a worker exits with code `77`, the coordinator stops the other workers
+and skips the shared delivery retry. If worker shutdown or the release of
+generation and email claims cannot be confirmed, the production batch stays
+open and its final summary remains pending. Preserve the batch directory and
+follow the [interrupted batch recovery instructions](docs/operator-setup-and-commands.md#recover-a-reboot-interrupted-production-batch)
+after correcting the credentials.
 
 The production Make target searches Qualys from three days before the latest
 tracker update and limits automated report work to exactly seven calendar dates,
@@ -1554,11 +1572,16 @@ resolve beneath `WAS_OUTPUT_DIRECTORY`.
 
 ### Shared Analyst Batch Summaries
 
-The reporting batch sends two shared SES emails, not individual assignment
-emails. Both include all analysts with `was_assignees.email_enabled IS TRUE`,
+The reporting batch sends two shared SES summaries. Both include all
+analysts with `was_assignees.email_enabled IS TRUE`,
 including inactive analysts. This does not change eligibility for assignments.
 Test-recipient overrides apply to both emails and must resolve to email-enabled
 analysts. Customer reports retain their existing delivery behavior.
+
+A separate `INVALID_CREDENTIALS` alert uses the same analyst recipient rules.
+It can be sent even if the final summary is deferred. Before deploying,
+apply the [credential alert schema update](docs/daily_report_tracker_schema.md#qualys-credential-alert-deployment)
+to existing WAS databases.
 
 The tracker-completion email summarizes the planned workload before generation:
 report counts, NWS/error report and affected-webapp counts, tracker duration, and
@@ -1971,12 +1994,13 @@ docker run --rm \
   was-inventory
 ```
 
-The command is read-only and prints stable tab-separated output with tag,
-description, and web application count columns.
+The command prints tab-separated tag, description, and web application count
+columns without changing Qualys or the database. On `INVALID_CREDENTIALS`,
+it attempts an [analyst alert](docs/operator-setup-and-commands.md#qualys-credential-alerts)
+through SES.
 
-The full Qualys stakeholder inventory may take a long time to finish. It is no
-longer offered in the interactive menu; use the Qualys web UI or invoke this
-read-only CLI explicitly when needed.
+The full inventory can take a long time. Use the Qualys web UI or invoke
+`was-inventory` directly. The interactive menu no longer offers this command.
 
 ## Qualys Administration
 
@@ -2063,7 +2087,7 @@ Run these from `backend/was`. Replace every example value with an approved real
 value. Placeholder recipient addresses are intentionally rejected by guarded
 targets.
 
-### Build, help, and read-only inspection targets
+### Build, help, and inspection targets
 
 | Target | Required input and effect |
 | --- | --- |
@@ -2073,7 +2097,7 @@ targets.
 | `make build` | Rebuilds the local `was-reporting` image. |
 | `make menu` | Opens the interactive menu with live environment access. Menu choices can write data or send email after confirmation. |
 | `make help`, `make report-help`, `make xml-help`, `make admin-help`, `make mailer-help`, `make stakeholders-help` | Displays the corresponding command help. |
-| `make inventory` | Queries live inventory and writes output under `local-output`; it does not change Qualys or the database. |
+| `make inventory` | Queries live inventory and writes output under `local-output`. On `INVALID_CREDENTIALS`, it attempts an SES analyst alert. |
 | `make special-cases` | Lists active database special cases. |
 | `make stakeholder-export` | Reads stakeholder data and writes `local-output/was-stakeholders.csv`. |
 | `make tracker-csv` | Exports all tracker rows. `ASSIGNEE="ASSIGNEE NAME" DAYS_BACK=7` applies both filters. |
@@ -2093,7 +2117,7 @@ targets.
 | `make stakeholder-import INPUT_CSV="/approved/file.csv"` | Validates, prepares, and imports stakeholder rows after the command's confirmation checks. |
 | `make tracker-import INPUT_XLSX="/approved/file.xlsx"` | Imports tracker data after confirmation. |
 | `make tracker-mark-sent TRACKER_ID=123 SENT_DATE=2026-09-02` | Writes the supplied sent date to the exact tracker row after confirmation. |
-| `make update-tracker` | Refreshes tracker data from Qualys without deleting web applications. |
+| `make update-tracker` | Refreshes tracker data from Qualys without deleting web applications. On `INVALID_CREDENTIALS`, it attempts an SES analyst alert. |
 | `make update-tracker-delete-apps` | **Destructive.** Refreshes the tracker and opts into guarded deletion of eligible Qualys web applications. Use only in an approved production operation. |
 | `make assignee-digests BATCH_ID="<batch-uuid>"` | Requires `BATCH_ID` and renders the final combined summary in dry-run mode. It does not call SES. |
 | `make single-report TAG="CUSTOMER_TAG"` | Refreshes the exact tag, generates and uploads its eligible report, sends customer email, and updates database state. |

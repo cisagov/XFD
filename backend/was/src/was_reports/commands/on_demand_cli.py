@@ -22,6 +22,12 @@ from was_reports.data.report_runs import (
     fail_report_run_by_id,
     touch_report_run_by_id,
 )
+from was_reports.qualys.qualys_client import (
+    QualysInvalidCredentialsError,
+    configure_credential_alert,
+    preserve_credential_failure,
+    qualys_command,
+)
 from was_reports.utils.env import getenv, require_env
 from was_reports.utils.logging_config import configure_logging, exception_details
 from was_reports.utils.operation_cancellation import (
@@ -81,11 +87,12 @@ def run_on_demand(args: argparse.Namespace) -> int:
         )
         raise
     except Exception as error:
-        fail_report_run_by_id(
-            report_run.id,
-            summarize_report_failure(error),
-            generation_token=report_run.generation_token,
-        )
+        with preserve_credential_failure(error):
+            fail_report_run_by_id(
+                report_run.id,
+                summarize_report_failure(error),
+                generation_token=report_run.generation_token,
+            )
         raise
     try:
         complete_report_run_by_id(
@@ -153,13 +160,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
+@qualys_command
 def main(argv: list[str] | None = None) -> int:
     """Return a failure exit code without automatically repeating side effects."""
     configure_logging()
     args = parse_args(argv)
+    configure_credential_alert(
+        enabled=args.send_email, override_recipients=args.test_recipients
+    )
     try:
         run_on_demand(args)
-    except OperationCancelledError:
+    except (OperationCancelledError, QualysInvalidCredentialsError):
         raise
     except AnalystRecipientError as error:
         LOGGER.warning("On-demand analyst recipient validation failed.")

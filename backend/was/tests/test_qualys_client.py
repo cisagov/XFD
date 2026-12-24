@@ -13,6 +13,7 @@ import requests
 # First-Party Libraries
 from was_reports.qualys.qualys_client import (
     QualysClient,
+    QualysInvalidCredentialsError,
     QualysRequest,
     QualysRetryPolicy,
     TimeoutSession,
@@ -71,6 +72,62 @@ class QualysClientTests(unittest.TestCase):
     def tearDown(self) -> None:
         """Prevent cancellation state from leaking into another client test."""
         clear_operation_cancellation()
+
+    def test_invalid_credentials_stop_read_and_write_requests(self) -> None:
+        """Stop on explicit QPS rejection before retries, reconciliation or parsing."""
+        rejection = (
+            '<q:ServiceResponse xmlns:q="urn:qualys"><q:responseCode>\n'
+            "INVALID_CREDENTIALS </q:responseCode>"
+            "<q:errorMessage>private detail</q:errorMessage></q:ServiceResponse>"
+        )
+        for endpoint in (
+            "/search/am/tag",
+            "/search/was/webapp",
+            "/count/was/finding",
+            "/status/was/report/1",
+            "/download/was/report/1",
+            "/create/was/report",
+            "/update/was/webapp/1",
+            "/delete/was/report/1",
+        ):
+            for status in (200, 401, 403, 503):
+                with self.subTest(endpoint=endpoint, status=status):
+                    result: str | requests.HTTPError = rejection
+                    if status != 200:
+                        response = requests.Response()
+                        response.status_code = status
+                        response._content = rejection.encode()
+                        result = requests.HTTPError(response=response)
+                    connection = FakeQualysConnection([result])
+                    delays: list[float] = []
+                    client = QualysClient(connection, sleep_function=delays.append)
+                    with self.assertLogs("was_reports.qualys.qualys_client") as logs:
+                        with self.assertRaises(QualysInvalidCredentialsError) as caught:
+                            client.request(QualysRequest(endpoint=endpoint))
+                    self.assertEqual(len(connection.calls), 1)
+                    self.assertEqual(delays, [])
+                    self.assertIn("INVALID_CREDENTIALS", str(caught.exception))
+                    self.assertNotIn("private detail", str(caught.exception))
+                    self.assertNotIn("private detail", " ".join(logs.output))
+
+    def test_credential_text_outside_response_code_does_not_cancel(self) -> None:
+        """Preserve malformed XML, other errors and report content for existing parsers."""
+        for content in (
+            "<ServiceResponse><responseCode>INVALID_REQUEST</responseCode>"
+            "<errorMessage>INVALID_CREDENTIALS</errorMessage></ServiceResponse>",
+            "<ServiceResponse><responseCode>SUCCESS</responseCode><data>"
+            "<responseCode>INVALID_CREDENTIALS</responseCode></data></ServiceResponse>",
+            "<WAS_WEBAPP_REPORT><responseCode>INVALID_CREDENTIALS</responseCode>"
+            "</WAS_WEBAPP_REPORT>",
+            "<ServiceResponse><responseCode>INVALID_CREDENTIALS_EXTRA</responseCode>"
+            "</ServiceResponse>",
+            "<broken>INVALID_CREDENTIALS",
+        ):
+            with self.subTest(content=content):
+                client = QualysClient(FakeQualysConnection([content]))
+                self.assertEqual(
+                    client.request(QualysRequest("/search/am/tag")), content
+                )
 
     @patch.dict(
         "os.environ",

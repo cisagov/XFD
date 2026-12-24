@@ -11,6 +11,7 @@ from lxml import etree
 
 # First-Party Libraries
 from was_reports.commands import xml_export_cli
+from was_reports.qualys.qualys_client import QualysInvalidCredentialsError
 
 REPORT_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <WAS_WEBAPP_REPORT>
@@ -102,6 +103,31 @@ class XmlExportCliTests(unittest.TestCase):
             [call[0] for call in order.mock_calls],
             ["poll", "download", "poll", "download"],
         )
+
+    @patch.object(xml_export_cli, "create_webapp_xml_report", return_value="456")
+    @patch.object(xml_export_cli, "get_tag_id", return_value="123")
+    def test_invalid_credentials_stop_export(self, mock_tag, mock_create) -> None:
+        """Never issue another request or report success after credential rejection."""
+        for stage in ("poll", "download", "delete"):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
+                self.mock_poll.side_effect = None
+                with patch.object(
+                    xml_export_cli, "get_report_xml", return_value=REPORT_XML
+                ) as download, patch.object(xml_export_cli, "delete_report") as delete:
+                    operations = {
+                        "poll": self.mock_poll,
+                        "download": download,
+                        "delete": delete,
+                    }
+                    operations[stage].side_effect = QualysInvalidCredentialsError()
+                    output_path = Path(directory) / "report.xml"
+                    with self.assertRaises(QualysInvalidCredentialsError):
+                        xml_export_cli.export_xml_report(
+                            Mock(), "CUSTOMER", Path("template.xml"), output_path
+                        )
+                    self.assertEqual(download.called, stage != "poll")
+                    self.assertEqual(delete.called, stage == "delete")
+                    self.assertEqual(output_path.exists(), stage == "delete")
 
     def test_resolve_output_path_adds_xml_extension(self) -> None:
         """Add the XML extension when an operator omits it."""

@@ -6,12 +6,18 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
 # Third-Party Libraries
-from was_reports.commands import capacity_test
+from psycopg2 import OperationalError
+from was_reports.commands import batch_coordinator, capacity_test
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    QualysInvalidCredentialsError,
+)
 
 
 class CapacityTestTests(unittest.TestCase):
@@ -269,6 +275,209 @@ class CapacityTestTests(unittest.TestCase):
         )
         self.assertEqual(status, 0)
         self.assertEqual(result["worker_exit_codes"], [0, 0])
+
+    def test_invalid_credentials_stop_workers_before_delivery(self):
+        """An idle first worker must not hide the second worker's rejection."""
+        self.check_credential_shutdown(claims_clear=True)
+
+    def test_credential_rejection_keeps_unresolved_batch_open(self):
+        """Preserve recovery when claims remain or shutdown cannot be verified."""
+        self.check_credential_shutdown(claims_clear=False)
+        self.check_credential_shutdown(claims_clear=None)
+        self.check_credential_shutdown(claims_clear=True, stop_failed=True)
+
+    def test_process_shutdown_timeout_defers_finalization(self):
+        """Keep the batch open even with clear claims if both process waits expire."""
+        self.check_credential_shutdown(
+            claims_clear=True, stop_failed=True, backend="process"
+        )
+
+    def test_coordinator_alerts_even_when_final_summary_is_deferred(self):
+        """Two worker rejections yield one scoped alert without a final summary."""
+        run_id = self.arguments().run_id
+        recipient = "analyst@example.gov"
+        first_worker = MagicMock()
+        first_worker.poll.side_effect = [None, QUALYS_INVALID_CREDENTIALS_EXIT_CODE]
+        second_worker = MagicMock()
+        second_worker.poll.return_value = QUALYS_INVALID_CREDENTIALS_EXIT_CODE
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.object(batch_coordinator, "load_env_file"))
+        self.enterContext(patch.object(batch_coordinator, "guard_database"))
+        self.enterContext(
+            patch.object(batch_coordinator, "require_env", return_value="configured")
+        )
+        self.enterContext(
+            patch.object(
+                batch_coordinator,
+                "approved_analyst_recipients",
+                return_value=[recipient],
+            )
+        )
+        self.enterContext(patch.object(capacity_test, "verify_worker_backend"))
+        self.enterContext(patch.object(capacity_test, "configure_logging"))
+        self.enterContext(
+            patch(
+                "was_reports.utils.capacity_telemetry.resource_monitor",
+                return_value=nullcontext(),
+            )
+        )
+        self.enterContext(patch("was_reports.reporting.analyst_summaries.start_batch"))
+        finish = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.finish_batch")
+        )
+        alert = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.send_credential_alert")
+        )
+        self.enterContext(
+            patch.object(
+                capacity_test,
+                "list_ready_report_candidates_from_db",
+                return_value=[SimpleNamespace(id=1, tag="test", template="Standard")],
+            )
+        )
+        self.enterContext(
+            patch.object(capacity_test, "trial_counts", return_value={"sent": 0})
+        )
+        self.enterContext(
+            patch.object(
+                capacity_test,
+                "_can_finalize_after_credential_failure",
+                return_value=False,
+            )
+        )
+        phases = self.enterContext(patch.object(capacity_test, "run_phase"))
+        self.enterContext(
+            patch(
+                "was_reports.utils.capacity_workers.launch_docker_worker",
+                side_effect=[first_worker, second_worker],
+            )
+        )
+        status = batch_coordinator.main(
+            [
+                "--run-id",
+                run_id,
+                "--workers",
+                "2",
+                "--apply",
+                "--output-root",
+                directory,
+                "--test-recipients",
+                recipient,
+            ]
+        )
+        self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        first_worker.stop.assert_called_once()
+        second_worker.stop.assert_called_once()
+        alert.assert_called_once_with(
+            batch_id=run_id,
+            override_recipients=recipient,
+            source_email=None,
+            replay_id=None,
+        )
+        finish.assert_not_called()
+        self.assertEqual(phases.call_count, 2)
+
+    def check_credential_shutdown(
+        self, *, claims_clear: bool | None, stop_failed=False, backend="docker"
+    ):
+        """Check cancellation, delivery suppression and the saved recovery state."""
+        arguments = self.arguments(apply=True)
+        arguments.workers = 2
+        arguments.worker_backend = backend
+        arguments.run_mode = "production"
+        arguments.expected_candidates = 1
+        pending = MagicMock()
+        pending.poll.return_value = None
+        rejected = MagicMock()
+        rejected.poll.side_effect = [
+            None,
+            QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+            QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+        ]
+        peer_stopped = Event()
+
+        def await_peer_stop():
+            """Prove a slow stop does not block cancellation of the next worker."""
+            self.assertTrue(peer_stopped.wait(timeout=3))
+            if stop_failed:
+                raise RuntimeError("Worker did not stop")
+
+        pending.stop.side_effect = await_peer_stop
+        rejected.stop.side_effect = peer_stopped.set
+        if backend == "process" and stop_failed:
+            pending.wait.side_effect = capacity_test.subprocess.TimeoutExpired(
+                "worker", 5
+            )
+        with TemporaryDirectory() as directory, patch(
+            "was_reports.utils.capacity_telemetry.resource_monitor",
+            return_value=nullcontext(),
+        ), patch("was_reports.reporting.analyst_summaries.start_batch"), patch(
+            "was_reports.reporting.analyst_summaries.finish_batch"
+        ) as finish, patch.object(
+            capacity_test, "connect"
+        ) as database, patch.object(
+            capacity_test,
+            "list_ready_report_candidates_from_db",
+            return_value=[SimpleNamespace(id=1, tag="test", template="Standard")],
+        ), patch.object(
+            capacity_test, "trial_counts", return_value={"sent": 0}
+        ), patch.object(
+            capacity_test, "run_phase"
+        ) as phases, patch.object(
+            capacity_test, "sleep"
+        ) as sleep, patch(
+            "was_reports.utils.capacity_workers.launch_docker_worker",
+            side_effect=[pending, rejected],
+        ), patch.object(
+            capacity_test.subprocess, "Popen", side_effect=[pending, rejected]
+        ), patch.object(
+            capacity_test.os, "killpg"
+        ), patch.object(
+            capacity_test, "notify_credential_failure"
+        ) as notify:
+            if claims_clear is None:
+                database.side_effect = OperationalError("Connection unavailable")
+            else:
+                cursor = (
+                    database.return_value.cursor.return_value.__enter__.return_value
+                )
+                cursor.fetchone.return_value = (claims_clear,)
+            with self.assertRaises(QualysInvalidCredentialsError):
+                capacity_test.execute_trial(arguments, None, Path(directory))
+            notify.assert_called_once_with()
+            sleep.assert_called_once()
+            if claims_clear and not stop_failed:
+                finish.assert_called_once()
+                self.assertEqual(finish.call_args.args[1], "failed")
+            else:
+                finish.assert_not_called()
+                result = json.loads((Path(directory) / "result.json").read_text())
+                self.assertTrue(result["finalization_deferred"])
+                if backend == "process" and stop_failed:
+                    self.assertEqual(pending.wait.call_count, 2)
+                    self.assertEqual(
+                        result["worker_cleanup_errors"], ["TimeoutExpired"]
+                    )
+                self.assertFalse(result["summary_succeeded"])
+                self.assertFalse(
+                    any("final" in phase.args[0] for phase in phases.call_args_list)
+                )
+            if backend == "docker":
+                pending.stop.assert_called_once()
+                rejected.stop.assert_called_once()
+            self.assertFalse(
+                any(
+                    "was_mailer.email_reports" in phase.args[0]
+                    for phase in phases.call_args_list
+                )
+            )
+
+    @patch.object(capacity_test.subprocess, "Popen")
+    def test_tracker_rejection_propagates_to_coordinator(self, popen):
+        """A failed refresh reports the same safe error as a failed worker."""
+        popen.return_value.wait.return_value = QUALYS_INVALID_CREDENTIALS_EXIT_CODE
+        with self.assertRaises(QualysInvalidCredentialsError):
+            capacity_test.run_phase(["tracker"], check=True, timeout=1)
 
     def test_docker_workers_are_cleaned_after_delivery_timeout(self):
         """A later phase timing out still cleans every launched worker container."""
@@ -701,6 +910,20 @@ class CapacityTestTests(unittest.TestCase):
         capacity_test.stop_process(process)
         process.wait.assert_called_once_with(timeout=30)
 
+    @patch.object(capacity_test.os, "killpg")
+    def test_process_shutdown_confirmed_after_escalation(self, killpg):
+        """A confirmed exit after the second signal permits normal cleanup."""
+        process = MagicMock()
+        process.poll.return_value = None
+        process.wait.side_effect = [
+            capacity_test.subprocess.TimeoutExpired("worker", 30),
+            -9,
+        ]
+        self.assertEqual(
+            capacity_test._stop_workers([process], "process", concurrent=False), []
+        )
+        self.assertEqual(killpg.call_count, 2)
+
     @patch.object(capacity_test, "stop_process")
     @patch.object(capacity_test.subprocess, "Popen")
     def test_phase_cancellation_stops_descendants(self, popen, stop):
@@ -740,11 +963,11 @@ class CapacityTestTests(unittest.TestCase):
                 "candidates": [{"tracker_id": 1, "tag": "test"}],
                 "parent_run_id": "ccce3a43-cd47-4a26-99e9-cadcc1094266",
             }
-        worker = MagicMock()
-        worker.wait.return_value = worker_status
-        worker.poll.return_value = 0
-        if cleanup_error:
-            worker.stop.side_effect = OSError("Simulated cleanup failure")
+        partitions = [MagicMock() for worker_index in range(worker_count)]
+        for worker in partitions:
+            worker.poll.return_value = worker_status
+            if cleanup_error:
+                worker.stop.side_effect = OSError("Simulated cleanup failure")
         candidate = SimpleNamespace(id=1, tag="test", template="Standard")
         counts = {
             "attempted": expected_count,
@@ -761,7 +984,8 @@ class CapacityTestTests(unittest.TestCase):
         def run_mock_phase(phase_command, **kwargs):
             """Assert generation joins every worker before the delivery phase."""
             if "was_mailer.email_reports" in phase_command:
-                self.assertEqual(worker.wait.call_count, worker_count)
+                for worker in partitions:
+                    worker.poll.assert_called()
             value = phase_results.pop(0)
             if isinstance(value, BaseException):
                 raise value
@@ -785,10 +1009,10 @@ class CapacityTestTests(unittest.TestCase):
         ), patch.object(
             capacity_test, "run_phase", side_effect=run_mock_phase
         ) as phases, patch.object(
-            capacity_test.subprocess, "Popen", return_value=worker
+            capacity_test.subprocess, "Popen", side_effect=partitions
         ) as workers, patch(
             "was_reports.utils.capacity_workers.launch_docker_worker",
-            return_value=worker,
+            side_effect=partitions,
         ) as docker_workers:
             try:
                 status = capacity_test.execute_trial(
@@ -825,7 +1049,8 @@ class CapacityTestTests(unittest.TestCase):
                 )
             if backend == "docker":
                 workers.assert_not_called()
-                self.assertEqual(worker.stop.call_count, worker_count)
+                for worker in partitions:
+                    worker.stop.assert_called_once()
                 self.assertEqual(
                     [
                         call.kwargs["worker_index"]

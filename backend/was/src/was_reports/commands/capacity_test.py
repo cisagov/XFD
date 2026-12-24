@@ -2,7 +2,8 @@
 
 # Standard Python Libraries
 import argparse
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 import json
 import logging
 import os
@@ -11,14 +12,23 @@ import signal
 import subprocess  # nosec B404
 import sys
 from threading import Event, Thread
-from time import monotonic
+from time import monotonic, sleep
 from uuid import UUID, uuid4
 
 # Third-Party Libraries
+from psycopg2 import Error as PostgresError
 from was_mailer.email_reports import approved_recipient_scope
 from was_mailer.message import approved_analyst_recipients
 from was_reports.data.daily_report_tracker import list_ready_report_candidates_from_db
 from was_reports.data.report_runs import list_report_runs_ready_for_email_from_db
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    QualysInvalidCredentialsError,
+    configure_credential_alert,
+    notify_credential_failure,
+    preserve_credential_failure,
+    qualys_command,
+)
 from was_reports.utils.database import connect
 from was_reports.utils.env import load_env_file, require_env
 from was_reports.utils.logging_config import configure_logging
@@ -473,8 +483,8 @@ def continuation_status(identifiers, batch_id):
     return result
 
 
-def stop_process(process):
-    """Stop an isolated subprocess group, tolerating concurrent process exit."""
+def stop_process(process) -> bool:
+    """Stop an isolated process group and report whether the child exited."""
     for signal_number, timeout in ((signal.SIGTERM, 30), (signal.SIGKILL, 5)):
         try:
             os.killpg(process.pid, signal_number)
@@ -482,9 +492,10 @@ def stop_process(process):
             pass
         try:
             process.wait(timeout=timeout)
-            return
+            return True
         except subprocess.TimeoutExpired:
             continue
+    return False
 
 
 def phase_environment(role: str, phase: str) -> dict[str, str]:
@@ -508,9 +519,55 @@ def run_phase(arguments, *, check, timeout, environment=None):
     except BaseException:
         stop_process(process)
         raise
+    if check and returncode == QUALYS_INVALID_CREDENTIALS_EXIT_CODE:
+        raise QualysInvalidCredentialsError()
     if check and returncode:
         raise subprocess.CalledProcessError(returncode, arguments)
     return subprocess.CompletedProcess(arguments, returncode)
+
+
+def _poll_worker_statuses(workers) -> list[int | None]:
+    """Abort on any credential rejection, even while earlier workers are busy."""
+    statuses = [worker.poll() for worker in workers]
+    if QUALYS_INVALID_CREDENTIALS_EXIT_CODE in statuses:
+        raise QualysInvalidCredentialsError()
+    return statuses
+
+
+def _stop_workers(workers, backend: str, *, concurrent: bool) -> list[str]:
+    """Stop all owned workers, signaling peers together after credential rejection."""
+
+    def stop_worker(worker) -> str | None:
+        """Keep one cleanup failure from preventing another worker's shutdown."""
+        try:
+            if backend == "docker":
+                worker.stop()
+            elif worker.poll() is None and not stop_process(worker):
+                return "TimeoutExpired"
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return type(error).__name__
+        return None
+
+    if concurrent and len(workers) > 1:
+        with ThreadPoolExecutor(max_workers=len(workers)) as executor:
+            return [error for error in executor.map(stop_worker, workers) if error]
+    return [error for error in map(stop_worker, workers) if error]
+
+
+def _can_finalize_after_credential_failure(tracker_ids: list[int]) -> bool:
+    """Check the saved workload for claims left by stopped production workers."""
+    try:
+        with closing(connect()) as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT NOT EXISTS (SELECT 1 FROM was_report_runs "
+                "WHERE source_tracker_id = ANY(%s) "
+                "AND (status = 'running' OR email_status = 'sending'))",
+                (tracker_ids,),
+            )
+            return cursor.fetchone()[0]
+    except (PostgresError, RuntimeError, ValueError, OSError) as error:
+        LOGGER.error("Could not verify worker claims (%s).", type(error).__name__)
+        return False
 
 
 def execute_trial(arguments, recipients, output_directory):
@@ -521,6 +578,9 @@ def execute_trial(arguments, recipients, output_directory):
 
     continuing = arguments.continuation_manifest is not None
     run_mode = getattr(arguments, "run_mode", "capacity")
+    configure_credential_alert(
+        batch_id=arguments.run_id, override_recipients=recipients
+    )
     recipient_arguments = ["--test-recipients", recipients] if recipients else []
     days_back = (
         "all" if continuing or arguments.days_back is None else str(arguments.days_back)
@@ -548,6 +608,7 @@ def execute_trial(arguments, recipients, output_directory):
         "WAS_BATCH_TRACKER_IDS",
         "WAS_CAPACITY_CONTINUATION",
         "WAS_CAPACITY_PROGRESS",
+        "WAS_BATCH_EXECUTION_ERROR",
     )
     previous_scope = {name: os.environ.get(name) for name in scope_environment}
     workflow_clean = False
@@ -733,6 +794,7 @@ def execute_trial(arguments, recipients, output_directory):
             )
             checkpoint_active_duration("tracker-summary")
             for worker_index in range(arguments.workers if expected_count else 0):
+                _poll_worker_statuses(workers)
                 worker_command = command(
                     "was_reports.commands.batch_runner",
                     "--recent-scans",
@@ -777,7 +839,10 @@ def execute_trial(arguments, recipients, output_directory):
                             start_new_session=True,
                         )
                     )
-            statuses = [worker.wait(timeout=remaining()) for worker in workers]
+            statuses = _poll_worker_statuses(workers)
+            while None in statuses:
+                sleep(min(0.1, remaining()))
+                statuses = _poll_worker_statuses(workers)
             checkpoint_active_duration("workers-complete")
             delivery = (
                 run_phase(
@@ -839,15 +904,18 @@ def execute_trial(arguments, recipients, output_directory):
             )
             raise
         finally:
-            cleanup_errors = []
-            for worker in workers:
-                try:
-                    if arguments.worker_backend == "docker":
-                        worker.stop()
-                    elif worker.poll() is None:
-                        stop_process(worker)
-                except Exception as error:
-                    cleanup_errors.append(type(error).__name__)
+            active_error = sys.exception()
+            credentials_rejected = isinstance(
+                active_error, QualysInvalidCredentialsError
+            )
+            cleanup_errors = _stop_workers(
+                workers,
+                arguments.worker_backend,
+                concurrent=credentials_rejected,
+            )
+            if credentials_rejected:
+                # Alert even when outstanding claims prevent the final summary.
+                notify_credential_failure()
             if cleanup_errors:
                 result["worker_cleanup_errors"] = cleanup_errors
                 workflow_clean = False
@@ -884,18 +952,47 @@ def execute_trial(arguments, recipients, output_directory):
                     }
                 )
                 os.environ["WAS_BATCH_OUTCOME"] = "completed" if succeeded else "failed"
-                analyst_summaries.finish_batch(
-                    arguments.run_id,
-                    os.environ["WAS_BATCH_OUTCOME"],
-                    active_duration_seconds=trial_elapsed,
-                )
-                summary = run_phase(
-                    command(summary_module, "--phase", "final", *summary_arguments),
-                    check=False,
-                    timeout=60,
-                    environment=phase_environment("final-summary", "final_summary"),
-                )
-                summary_succeeded = summary.returncode == 0
+                if active_error is not None:
+                    os.environ["WAS_BATCH_EXECUTION_ERROR"] = type(
+                        active_error
+                    ).__name__
+                # Recovery requires an unfinished batch with a pending final summary.
+                if (
+                    credentials_rejected
+                    and run_mode == "production"
+                    and workers
+                    and (
+                        cleanup_errors
+                        or not _can_finalize_after_credential_failure(
+                            snapshot["candidate_ids"]
+                        )
+                    )
+                ):
+                    result["finalization_deferred"] = True
+                    LOGGER.warning(
+                        "Batch %s remains open because worker claims may still be active. "
+                        "Verify worker shutdown and reconcile outstanding operations "
+                        "after checking Qualys credentials.",
+                        arguments.run_id,
+                    )
+                else:
+                    with preserve_credential_failure(active_error):
+                        analyst_summaries.finish_batch(
+                            arguments.run_id,
+                            os.environ["WAS_BATCH_OUTCOME"],
+                            active_duration_seconds=trial_elapsed,
+                        )
+                        summary = run_phase(
+                            command(
+                                summary_module, "--phase", "final", *summary_arguments
+                            ),
+                            check=False,
+                            timeout=60,
+                            environment=phase_environment(
+                                "final-summary", "final_summary"
+                            ),
+                        )
+                        summary_succeeded = summary.returncode == 0
             finally:
                 result.update(
                     {
@@ -951,6 +1048,7 @@ def execute_trial(arguments, recipients, output_directory):
     return 0 if result["workflow_completed"] else 1
 
 
+@qualys_command
 def main(argv=None):
     """Run read-only isolation checks by default without external side effects."""
     arguments = parse_args(argv)

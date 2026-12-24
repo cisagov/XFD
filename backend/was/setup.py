@@ -52,7 +52,7 @@ setup(
             "was_reports.commands.reconcile_email_delivery:main",
             "was-resume-reconciled="
             "was_reports.commands.resume_reconciled_reports:main",
-            "was-reports=was_reports.commands.report_generator:main",
+            "was-reports=was_reports.commands.report_generator:cli",
             "was-export-xml=was_reports.commands.xml_export_cli:main",
             "was-inventory=was_reports.commands.inventory_cli:main",
             "was-menu=was_reports.commands.menu_cli:main",

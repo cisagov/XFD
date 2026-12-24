@@ -13,7 +13,7 @@ import requests
 
 # First-Party Libraries
 from was_reports.qualys import report_data
-from was_reports.qualys.qualys_client import QualysClient
+from was_reports.qualys.qualys_client import QualysClient, QualysInvalidCredentialsError
 
 
 class FakeConnection:
@@ -832,6 +832,29 @@ class ReportDataTests(unittest.TestCase):
         self.assertEqual(report_id, "7429186")
         self.assertEqual(len(connection.calls), 1)
         mock_reconcile_created_report.assert_called_once()
+
+    def test_rejected_search_preserves_uncertain_creation(self) -> None:
+        """Retain the recovery guard when authentication fails after a timed-out POST."""
+        connection = FakeConnection(
+            [
+                requests.ReadTimeout("timed out"),
+                "<ServiceResponse><responseCode>INVALID_CREDENTIALS</responseCode></ServiceResponse>",
+            ]
+        )
+        with self.assertRaises(QualysInvalidCredentialsError) as caught:
+            report_data.create_report_with_recovery(
+                client=QualysClient(connection),
+                payload="<ServiceRequest />",
+                report_name="WAS-TAG-RUN-13-XML",
+                report_format="XML",
+                operation_label="XML report",
+            )
+        self.assertIn("INVALID_CREDENTIALS", str(caught.exception))
+        self.assertIn("creation outcome is uncertain", str(caught.exception))
+        self.assertEqual(
+            [request["endpoint"] for request in connection.calls],
+            ["/create/was/report", "/search/was/report"],
+        )
 
     def test_reconcile_created_report_polls_until_report_is_searchable(self) -> None:
         """Wait for Qualys search visibility after an uncertain create response."""

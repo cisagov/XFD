@@ -12,6 +12,10 @@ from was_reports.commands import on_demand_cli
 from was_reports.commands.menu_cli import WasOperatorMenu
 from was_reports.data import report_runs
 from was_reports.data.daily_report_tracker import list_ready_report_candidates
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    QualysInvalidCredentialsError,
+)
 from was_reports.utils.operation_cancellation import OperationCancelledError
 
 
@@ -116,6 +120,31 @@ class OnDemandTests(unittest.TestCase):
             "RuntimeError occurred during report generation.",
             generation_token="generation-token",
         )
+
+    def test_credential_rejection_survives_failure_recording_error(self) -> None:
+        """Keep exit 77 when the generation failure cannot be saved."""
+        alert = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.send_credential_alert")
+        )
+        self.services[
+            "generate_report_output"
+        ].side_effect = QualysInvalidCredentialsError()
+        self.services["fail_report_run_by_id"].side_effect = RuntimeError(
+            "private detail"
+        )
+        with redirect_stderr(StringIO()) as errors:
+            status = on_demand_cli.main(self.arguments(email=True))
+        self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        alert.assert_called_once_with(
+            batch_id=None,
+            override_recipients="analyst@example.gov",
+            source_email=None,
+            replay_id=None,
+        )
+        self.assertIn("INVALID_CREDENTIALS", errors.getvalue())
+        self.assertNotIn("private detail", errors.getvalue())
+        self.services["fail_report_run_by_id"].assert_called_once()
+        self.services["send_report_run_email"].assert_not_called()
 
     def test_operator_cancellation_records_generation_failure(self) -> None:
         """Close the report run before returning control to the menu."""

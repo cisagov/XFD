@@ -270,6 +270,9 @@ CREATE TABLE was_batch_runs (
     final_summary_status TEXT NOT NULL DEFAULT 'pending'
         CHECK (final_summary_status IN ('pending', 'sending', 'sent', 'held')),
     final_summary_message_id TEXT,
+    credential_alert_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (credential_alert_status IN ('pending', 'sending', 'sent', 'held')),
+    credential_alert_message_id TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT was_batch_runs_parent_batch_fk FOREIGN KEY (parent_batch_id)
         REFERENCES was_batch_runs(batch_id),
@@ -303,6 +306,9 @@ CREATE TABLE was_batch_report_attempts (
 CREATE TABLE was_test_replay_batches (
     replay_id UUID PRIMARY KEY,
     recipient TEXT NOT NULL,
+    credential_alert_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (credential_alert_status IN ('pending', 'sending', 'sent', 'held')),
+    credential_alert_message_id TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

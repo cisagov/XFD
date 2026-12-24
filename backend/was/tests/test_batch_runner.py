@@ -18,6 +18,10 @@ from was_reports.commands import batch_runner
 from was_reports.data.daily_report_tracker import TrackerReportCandidate
 from was_reports.data.report_runs import ReportRun
 from was_reports.data.stakeholders import Stakeholder, list_due_stakeholders
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    QualysInvalidCredentialsError,
+)
 from was_reports.storage import s3_reports
 
 
@@ -275,6 +279,151 @@ class BatchRunnerTests(unittest.TestCase):
         fail.assert_not_called()
         delete.assert_not_called()
         send.assert_not_called()
+
+    def test_due_batch_stops_after_invalid_credentials(self) -> None:
+        """Credentials are shared, so stop before claiming the next stakeholder."""
+        stakeholders = [Stakeholder(tag, None) for tag in ("TAG1", "TAG2")]
+        report_run = ReportRun(42, "TAG1", "running", generation_token="token")
+        for mode in ("s3", "local"):
+            with self.subTest(
+                mode=mode
+            ), tempfile.TemporaryDirectory() as directory, patch.object(
+                batch_runner,
+                "list_due_stakeholders_for_report",
+                return_value=stakeholders,
+            ), patch.object(
+                batch_runner, "create_report_run_for_tag", return_value=report_run
+            ) as claim, patch.object(
+                batch_runner.report_generator,
+                "main",
+                side_effect=QualysInvalidCredentialsError(creation_uncertain=True),
+            ), patch.object(
+                batch_runner, "fail_report_run_by_id"
+            ) as fail, patch.object(
+                batch_runner, "upload_report"
+            ) as upload:
+                with self.assertRaises(QualysInvalidCredentialsError):
+                    batch_runner.run_due_reports(
+                        resource_root="/resources",
+                        python_executable="python3",
+                        current_epoch=1720000001,
+                        continue_on_error=True,
+                        storage_mode=mode,
+                        staging_directory=directory,
+                    )
+                claim.assert_called_once()
+                fail.assert_called_once_with(
+                    report_run_id=42,
+                    error_message=str(
+                        QualysInvalidCredentialsError(creation_uncertain=True)
+                    ),
+                    generation_token="token",
+                )
+                upload.assert_not_called()
+
+    def test_recent_worker_signals_invalid_credentials(self) -> None:
+        """Fail the active claim and signal the coordinator without emailing."""
+        alert = self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.send_credential_alert")
+        )
+        self.enterContext(
+            patch.dict(
+                "os.environ",
+                {"WAS_LOG_ROLE": "worker", "WAS_ANALYST_BATCH_ID": "shared-batch"},
+            )
+        )
+        self.enterContext(patch("was_reports.reporting.analyst_summaries.start_batch"))
+        self.enterContext(
+            patch("was_reports.reporting.analyst_summaries.record_report_attempt")
+        )
+        candidates = [
+            TrackerReportCandidate(number, tag, date(2026, 9, 1), 123, 3)
+            for number, tag in enumerate(("TAG1", "TAG2"), start=1)
+        ]
+        report_run = ReportRun(42, "TAG1", "running", generation_token="token")
+        stderr = StringIO()
+        with patch.object(
+            batch_runner,
+            "list_ready_report_candidates_from_db",
+            return_value=candidates,
+        ), patch.object(
+            batch_runner, "create_report_run_for_tracker", return_value=report_run
+        ) as claim, patch.object(
+            batch_runner,
+            "generate_report_output",
+            side_effect=QualysInvalidCredentialsError,
+        ), patch.object(
+            batch_runner, "fail_report_run_by_id"
+        ) as fail, patch.object(
+            batch_runner, "send_report_run_email"
+        ) as send, patch.object(
+            batch_runner, "recover_stale_report_operations_in_db"
+        ), redirect_stderr(
+            stderr
+        ):
+            status = batch_runner.main(
+                [
+                    "--recent-scans",
+                    "--skip-tracker-refresh",
+                    "--worker-count",
+                    "2",
+                    "--worker-index",
+                    "0",
+                    "--send-email",
+                    "--skip-ready-email-retry",
+                    "--continue-on-error",
+                ]
+            )
+        self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        alert.assert_not_called()
+        self.assertIn("INVALID_CREDENTIALS", stderr.getvalue())
+        claim.assert_called_once()
+        fail.assert_called_once_with(
+            report_run_id=42,
+            error_message=str(QualysInvalidCredentialsError()),
+            generation_token="token",
+        )
+        send.assert_not_called()
+
+    def test_credentials_abort_releases_only_outstanding_resume_claims(self) -> None:
+        """Keep completed results and fail pending claims without generating them."""
+        pairs = [
+            (
+                TrackerReportCandidate(number, tag, date(2026, 9, 1), 123, 3),
+                ReportRun(
+                    number, tag, "running", generation_token="claim-{}".format(number)
+                ),
+            )
+            for number, tag in enumerate(("TAG1", "TAG2", "TAG3"), start=1)
+        ]
+        with patch.object(
+            batch_runner,
+            "generate_report_output",
+            side_effect=["first.pdf", QualysInvalidCredentialsError()],
+        ) as generate, patch.object(
+            batch_runner, "complete_report_run_by_id"
+        ) as complete, patch.object(
+            batch_runner, "fail_report_run_by_id"
+        ) as fail:
+            with self.assertRaises(QualysInvalidCredentialsError):
+                batch_runner.run_recent_scan_reports(
+                    resource_root="/resources",
+                    python_executable="python3",
+                    pre_claimed_candidates=pairs,
+                    continue_on_error=True,
+                )
+        self.assertEqual(generate.call_count, 2)
+        complete.assert_called_once()
+        self.assertEqual(complete.call_args.args[0], 1)
+        self.assertEqual(
+            [
+                (failure.kwargs["report_run_id"], failure.kwargs["generation_token"])
+                for failure in fail.call_args_list
+            ],
+            [(2, "claim-2"), (3, "claim-3")],
+        )
+        self.assertIn("Generation not started", fail.call_args.kwargs["error_message"])
+        self.assertIn("INVALID_CREDENTIALS", fail.call_args.kwargs["error_message"])
 
     def test_lost_lease_failure_does_not_mutate_new_owner(self) -> None:
         """Leave a reclaimed run and tracker untouched by the former worker."""

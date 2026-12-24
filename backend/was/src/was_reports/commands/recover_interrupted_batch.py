@@ -34,7 +34,14 @@ from was_reports.data.report_runs import (
     list_interrupted_report_runs,
     touch_report_run_by_id,
 )
-from was_reports.qualys.qualys_client import create_qualys_client
+from was_reports.qualys.qualys_client import (
+    QualysInvalidCredentialsError,
+    configure_credential_alert,
+    create_qualys_client,
+    notify_credential_failure,
+    preserve_credential_failure,
+    qualys_command,
+)
 from was_reports.qualys.report_data import get_report_status
 from was_reports.reporting import analyst_summaries
 from was_reports.storage.s3_reports import S3_STORAGE
@@ -291,7 +298,7 @@ def validate_application_request(
     arguments: argparse.Namespace,
     inspections: list[QualysInspection],
 ) -> None:
-    """Require exact confirmations before any database or external mutation."""
+    """Require per-run approval for replacements based on live inspection."""
     missing_ids = {
         inspection.report_run.id
         for inspection in inspections
@@ -307,6 +314,10 @@ def validate_application_request(
                 ",".join(str(identifier) for identifier in sorted(unapproved_missing))
             )
         )
+
+
+def _validate_recovery_confirmations(arguments: argparse.Namespace) -> None:
+    """Require delivery and replacement consent before inspection can trigger mail."""
     if not arguments.apply:
         return
     if arguments.confirm != RECOVERY_CONFIRMATION:
@@ -315,7 +326,10 @@ def validate_application_request(
         raise ValueError(
             "Applied recovery requires customer delivery and the final summary."
         )
-    if requested_ids and arguments.replacement_confirm != REPLACEMENT_CONFIRMATION:
+    if (
+        arguments.replace_missing_report_runs
+        and arguments.replacement_confirm != REPLACEMENT_CONFIRMATION
+    ):
         raise ValueError(
             "Missing-report replacement requires --replacement-confirm {}.".format(
                 REPLACEMENT_CONFIRMATION
@@ -389,6 +403,7 @@ def recover_run(
     generated = False
     sent = False
     error_name = None
+    credential_error = None
     delivery_started = None
     artifact_type = "pdf"
     try:
@@ -447,25 +462,33 @@ def recover_run(
                 summarize_report_failure(error),
                 error,
             )
-        print(
-            "Run {} recovery failed: {}.".format(
-                report_run.id, exception_details(error, include_origin=False)
+        if isinstance(error, QualysInvalidCredentialsError):
+            # Record this attempt before re-raising. The loop stops here,
+            # leaving later interrupted runs unclaimed for recovery.
+            credential_error = error
+        else:
+            print(
+                "Run {} recovery failed: {}.".format(
+                    report_run.id, exception_details(error, include_origin=False)
+                ),
+                file=sys.stderr,
+            )
+    with preserve_credential_failure(credential_error):
+        analyst_summaries.record_report_attempt(
+            batch_id,
+            interrupted_run.source_tracker_id,
+            monotonic() - started_at,
+            generated=generated,
+            sent=sent,
+            error=error_name,
+            report_run_id=report_run.id,
+            delivery_duration_seconds=(
+                monotonic() - delivery_started if delivery_started is not None else None
             ),
-            file=sys.stderr,
+            artifact_type=artifact_type,
         )
-    analyst_summaries.record_report_attempt(
-        batch_id,
-        interrupted_run.source_tracker_id,
-        monotonic() - started_at,
-        generated=generated,
-        sent=sent,
-        error=error_name,
-        report_run_id=report_run.id,
-        delivery_duration_seconds=(
-            monotonic() - delivery_started if delivery_started is not None else None
-        ),
-        artifact_type=artifact_type,
-    )
+    if credential_error is not None:
+        raise credential_error
     return generated and sent
 
 
@@ -479,16 +502,23 @@ def active_operation_count(connection) -> int:
         return int(cursor.fetchone()[0])
 
 
+@qualys_command
 def main(raw_arguments: Sequence[str] | None = None) -> int:
     """Preview interrupted state or perform explicitly confirmed recovery."""
     configure_logging()
     arguments = parse_args(raw_arguments)
+    _validate_recovery_confirmations(arguments)
     batch_id = str(arguments.batch_id)
     workload = load_workload(arguments.output_root, batch_id)
     override_recipients = recovery_recipients(
         workload,
         arguments.test_recipients,
         applying=arguments.apply,
+    )
+    configure_credential_alert(
+        enabled=arguments.apply,
+        batch_id=batch_id,
+        override_recipients=override_recipients,
     )
     print(
         "Recovery delivery mode: {}.".format(workload.delivery_mode or "legacy-unknown")
@@ -516,34 +546,47 @@ def main(raw_arguments: Sequence[str] | None = None) -> int:
 
         source_email = require_env("WAS_EMAIL_SOURCE")
         succeeded = 0
-        for inspection in inspections:
-            succeeded += int(
-                recover_run(
-                    inspection,
-                    coordinator_connection,
-                    arguments,
-                    source_email,
-                    batch_id,
-                    override_recipients,
+        credential_error = None
+        try:
+            for inspection in inspections:
+                succeeded += int(
+                    recover_run(
+                        inspection,
+                        coordinator_connection,
+                        arguments,
+                        source_email,
+                        batch_id,
+                        override_recipients,
+                    )
                 )
-            )
-        remaining_active = active_operation_count(coordinator_connection)
-        coordinator_connection.rollback()
+        except QualysInvalidCredentialsError as error:
+            # A failed last claim leaves no running row for another preview.
+            # Stop generation and check for outstanding work under the lock.
+            credential_error = error
+            notify_credential_failure()
+
+        with preserve_credential_failure(credential_error):
+            remaining_active = active_operation_count(coordinator_connection)
+            coordinator_connection.rollback()
+            if remaining_active:
+                print(
+                    "Recovery retained {} active or uncertain operation(s); the batch was not finalized.".format(
+                        remaining_active
+                    ),
+                    file=sys.stderr,
+                )
+            else:
+                analyst_summaries.finish_batch(batch_id, outcome="failed")
+                analyst_summaries.send_batch_summary(
+                    batch_id,
+                    source_email=source_email,
+                    override_recipients=override_recipients,
+                    days_back=configured_recent_scan_days_back(),
+                )
+        if credential_error is not None:
+            raise credential_error
         if remaining_active:
-            print(
-                "Recovery retained {} active or uncertain operation(s); the batch was not finalized.".format(
-                    remaining_active
-                ),
-                file=sys.stderr,
-            )
             return 2
-        analyst_summaries.finish_batch(batch_id, outcome="failed")
-        analyst_summaries.send_batch_summary(
-            batch_id,
-            source_email=source_email,
-            override_recipients=override_recipients,
-            days_back=configured_recent_scan_days_back(),
-        )
         print(
             "Interrupted batch recovery completed: recovered={}; selected={}; batch outcome=failed.".format(
                 succeeded, len(inspections)
