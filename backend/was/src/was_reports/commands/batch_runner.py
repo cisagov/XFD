@@ -1170,9 +1170,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     # Third-Party Libraries
                     from was_reports.reporting import analyst_summaries
 
-                    os.environ["WAS_BATCH_EXECUTION_ERROR"] = type(
-                        error
-                    ).__name__
+                    os.environ["WAS_BATCH_EXECUTION_ERROR"] = type(error).__name__
                     with preserve_credential_failure(error):
                         analyst_summaries.finish_batch(
                             analyst_batch_id, outcome="failed"
