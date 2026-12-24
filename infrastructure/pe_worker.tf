@@ -393,6 +393,38 @@ resource "aws_iam_policy" "pe_scan_operator" {
         "sqs:PurgeQueue"
       ],
       "Resource": "arn:${var.aws_partition}:sqs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:${var.stage == "integration" ? "pe-integration" : "pe-staging"}-*"
+    },
+    {
+      "Sid": "InvokePeAdHocMailerController",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:InvokeFunction",
+        "lambda:GetFunction"
+      ],
+      "Resource": "arn:${var.aws_partition}:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:crossfeed-${var.stage}-peAdHocMailerController"
+    },
+    {
+      "Sid": "ManageAdHocMailerContent",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:${var.aws_partition}:s3:::${var.reports_bucket_name}/ad-hoc-mailer/*"
+    },
+    {
+      "Sid": "ListAdHocMailerContent",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket"
+      ],
+      "Resource": "arn:${var.aws_partition}:s3:::${var.reports_bucket_name}",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": "ad-hoc-mailer/*"
+        }
+      }
     }
   ]
 }
