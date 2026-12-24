@@ -7,11 +7,9 @@ import os
 
 # Third-Party Libraries
 from django.apps import apps
-from django.db import connections
+from django.db import connections, transaction
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.backends.utils import strip_quotes
-from django.db.utils import OperationalError, ProgrammingError
-from psycopg2.errors import WrongObjectType
 
 LOGGER = logging.getLogger(__name__)
 
@@ -75,21 +73,25 @@ def synchronize(target_app_label=None, using=None):
 
         if target_app_label == "xfd_mini_dl":
             LOGGER.info("Ensuring GiST index exists on ip.ip...")
-            with connections[database].cursor() as cursor:
-                cursor.execute(
+            try:
+                with connections[database].cursor() as cursor:
+                    cursor.execute(
+                        """
+                        DO $$
+                        BEGIN
+                            IF NOT EXISTS (
+                                SELECT 1 FROM pg_indexes
+                                WHERE tablename = 'ip' AND indexname = 'ip_ip_gist_idx'
+                            ) THEN
+                                EXECUTE 'CREATE INDEX ip_ip_gist_idx ON ip USING gist (ip inet_ops)';
+                            END IF;
+                        END
+                        $$;
                     """
-                    DO $$
-                    BEGIN
-                        IF NOT EXISTS (
-                            SELECT 1 FROM pg_indexes
-                            WHERE tablename = 'ip' AND indexname = 'ip_ip_gist_idx'
-                        ) THEN
-                            EXECUTE 'CREATE INDEX ip_ip_gist_idx ON ip USING gist (ip inet_ops)';
-                        END IF;
-                    END
-                    $$;
-                """
-                )
+                    )
+            except Exception as e:
+                LOGGER.error("Failed to ensure GiST index on ip.ip: %s", e)
+                raise
 
         cleanup_stale_tables(ordered_models, database)
 
@@ -153,6 +155,7 @@ def process_model(
     """Process a single model: create or update its table."""
     table_name = model._meta.db_table
 
+    sid = transaction.savepoint(using=database)
     with connections[database].cursor() as cursor:
         try:
             # Check if the table exists
@@ -166,8 +169,11 @@ def process_model(
                 LOGGER.info("Creating table for model: %s", model.__name__)
                 schema_editor.create_model(model)
 
+            transaction.savepoint_commit(sid, using=database)
         except Exception as e:
+            transaction.savepoint_rollback(sid, using=database)
             LOGGER.error("Error processing model %s: %s", model.__name__, e)
+            raise
 
 
 def process_m2m_tables(schema_editor: BaseDatabaseSchemaEditor, models, database):
@@ -177,18 +183,25 @@ def process_m2m_tables(schema_editor: BaseDatabaseSchemaEditor, models, database
             for field in model._meta.local_many_to_many:
                 m2m_table_name = field.m2m_db_table()
 
-                # Check if the M2M table exists
-                cursor.execute("SELECT to_regclass('{}');".format(m2m_table_name))
-                table_exists = cursor.fetchone()[0] is not None
+                sid = transaction.savepoint(using=database)
+                try:
+                    # Check if the M2M table exists
+                    cursor.execute("SELECT to_regclass(%s);", [m2m_table_name])
+                    table_exists = cursor.fetchone()[0] is not None
 
-                if not table_exists:
-                    LOGGER.info("Creating Many-to-Many table: %s", m2m_table_name)
-                    schema_editor.create_model(field.remote_field.through)
-                else:
-                    LOGGER.info(
-                        "Many-to-Many table %s already exists. Skipping.",
-                        m2m_table_name,
-                    )
+                    if not table_exists:
+                        LOGGER.info("Creating Many-to-Many table: %s", m2m_table_name)
+                        schema_editor.create_model(field.remote_field.through)
+                    else:
+                        LOGGER.info(
+                            "Many-to-Many table %s already exists. Skipping.",
+                            m2m_table_name,
+                        )
+                    transaction.savepoint_commit(sid, using=database)
+                except Exception as e:
+                    transaction.savepoint_rollback(sid, using=database)
+                    LOGGER.error("Error processing M2M table %s: %s", m2m_table_name, e)
+                    raise
 
 
 def index_exists_in_db(model_index, existing_defs):
@@ -250,7 +263,16 @@ def update_table(
                 LOGGER.info(
                     "Adding column '%s' to table '%s'", field.column, table_name
                 )
-                schema_editor.add_field(model, field)
+                try:
+                    schema_editor.add_field(model, field)
+                except Exception as e:
+                    LOGGER.error(
+                        "Failed to add column '%s' to table '%s': %s",
+                        field.column,
+                        table_name,
+                        e,
+                    )
+                    raise
 
         # --- NEW: Sync nullability for existing columns ---
         cursor.execute(
@@ -278,10 +300,19 @@ def update_table(
 
                     if not desired_nullable:
                         # Before trying SET NOT NULL, check if column already has NULLs
-                        cursor.execute(
-                            f"SELECT COUNT(*) FROM {safe_table_name} WHERE {safe_column_name} IS NULL;"  # nosec B608
-                        )
-                        null_count = cursor.fetchone()[0]
+                        try:
+                            cursor.execute(
+                                f"SELECT COUNT(*) FROM {safe_table_name} WHERE {safe_column_name} IS NULL;"  # nosec B608
+                            )
+                            null_count = cursor.fetchone()[0]
+                        except Exception as e:
+                            LOGGER.error(
+                                "Failed to check null count for %s.%s: %s",
+                                table_name,
+                                field.column,
+                                e,
+                            )
+                            raise
                         if null_count > 0:
                             LOGGER.warning(
                                 "⚠️ Cannot set NOT NULL on %s.%s: %s row(s) contain NULL values. "
@@ -295,8 +326,10 @@ def update_table(
                     else:
                         alter_sql = f"ALTER TABLE {safe_table_name} ALTER COLUMN {safe_column_name} DROP NOT NULL;"
 
+                    sid = transaction.savepoint(using=database)
                     try:
                         cursor.execute(alter_sql)
+                        transaction.savepoint_commit(sid, using=database)
                         LOGGER.info(
                             "Updated nullability of column '%s' in table '%s' to %s",
                             field.column,
@@ -304,18 +337,21 @@ def update_table(
                             "NULL" if desired_nullable else "NOT NULL",
                         )
                     except Exception as e:
+                        transaction.savepoint_rollback(sid, using=database)
                         LOGGER.error(
                             "⚠️ Failed to update nullability of %s.%s: %s",
                             table_name,
                             field.column,
                             e,
                         )
+                        raise
         # Remove extra columns
         extra_columns = existing_columns - db_fields
         for column in extra_columns:
             LOGGER.info(
                 "Removing extra column '%s' from table '%s'", column, table_name
             )
+            sid = transaction.savepoint(using=database)
             try:
                 safe_table_name = connections[database].ops.quote_name(table_name)
                 safe_column_name = connections[database].ops.quote_name(column)
@@ -323,42 +359,55 @@ def update_table(
                     safe_table_name, safe_column_name
                 )
                 cursor.execute(query)
+                transaction.savepoint_commit(sid, using=database)
             except Exception as e:
+                transaction.savepoint_rollback(sid, using=database)
                 LOGGER.error(
                     "Error dropping column '%s' from table '%s': %s",
                     column,
                     table_name,
                     e,
                 )
+                raise
 
         # Add missing indexes
         with connections[database].cursor() as idx_cursor:
-            idx_cursor.execute(
-                """
-                SELECT indexname, indexdef
-                FROM pg_indexes
-                WHERE tablename = %s;
-            """,
-                [table_name],
-            )
-            existing_defs = [  # pylint: disable=unnecessary-comprehension
-                (name, definition) for name, definition in idx_cursor.fetchall()
-            ]
+            try:
+                idx_cursor.execute(
+                    """
+                    SELECT indexname, indexdef
+                    FROM pg_indexes
+                    WHERE tablename = %s;
+                """,
+                    [table_name],
+                )
+                existing_defs = [  # pylint: disable=unnecessary-comprehension
+                    (name, definition) for name, definition in idx_cursor.fetchall()
+                ]
+            except Exception as e:
+                LOGGER.error(
+                    "Failed to read existing indexes for table '%s': %s", table_name, e
+                )
+                raise
 
         for model_index in model._meta.indexes:
             if not index_exists_in_db(model_index, existing_defs):
+                sid = transaction.savepoint(using=database)
                 try:
                     LOGGER.info(
                         "Adding index '%s' to table '%s'", model_index.name, table_name
                     )
                     schema_editor.add_index(model, model_index)
+                    transaction.savepoint_commit(sid, using=database)
                 except Exception as e:
+                    transaction.savepoint_rollback(sid, using=database)
                     LOGGER.error(
                         "Failed to add index '%s' on '%s': %s",
                         model_index.name,
                         table_name,
                         e,
                     )
+                    raise
 
 
 def cleanup_stale_tables(models, database):
@@ -405,6 +454,7 @@ def cleanup_stale_tables(models, database):
         stale_tables = existing_tables - expected_tables
         for table in stale_tables:
             LOGGER.info("Removing stale table: %s", table)
+            sid = transaction.savepoint(using=database)
             try:
                 # Use `quote_ident` to safely handle table names with special characters or reserved words
                 cursor.execute(
@@ -412,12 +462,10 @@ def cleanup_stale_tables(models, database):
                         connections[database].ops.quote_name(table)
                     )
                 )
-            except OperationalError as e:
+                transaction.savepoint_commit(sid, using=database)
+            except Exception as e:
+                transaction.savepoint_rollback(sid, using=database)
                 LOGGER.error("Error dropping stale table %s: %s", table, e)
-            except WrongObjectType as e:
-                LOGGER.error("Tried to drop a non table entity %s: %s", table, e)
-            except ProgrammingError as e:
-                LOGGER.error("Issue dropping entity %s: %s", table, e)
 
 
 def drop_all_tables(app_label=None):
@@ -458,5 +506,6 @@ def drop_all_tables(app_label=None):
             cursor.execute("GRANT ALL ON SCHEMA public TO public;")
         except Exception as e:
             LOGGER.error("Error resetting schema: %s", e)
+            raise
 
     LOGGER.info("Database schema reset successfully.")
