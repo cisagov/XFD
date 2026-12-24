@@ -968,6 +968,9 @@ def send_batch_summary(
         ("Outcome", outcome or "running"),
         ("Completion time", finished or "Not finished; elapsed time is provisional"),
     ]
+    execution_error = getenv("WAS_BATCH_EXECUTION_ERROR")
+    if execution_error and outcome == "failed":
+        batch_rows.append(("Failure reason", execution_error))
     if continuation:
         batch_rows.extend(
             (

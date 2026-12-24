@@ -607,6 +607,7 @@ def execute_trial(arguments, recipients, output_directory):
         "WAS_BATCH_TRACKER_IDS",
         "WAS_CAPACITY_CONTINUATION",
         "WAS_CAPACITY_PROGRESS",
+        "WAS_BATCH_EXECUTION_ERROR",
     )
     previous_scope = {name: os.environ.get(name) for name in scope_environment}
     workflow_clean = False
@@ -950,6 +951,10 @@ def execute_trial(arguments, recipients, output_directory):
                     }
                 )
                 os.environ["WAS_BATCH_OUTCOME"] = "completed" if succeeded else "failed"
+                if active_error is not None:
+                    os.environ["WAS_BATCH_EXECUTION_ERROR"] = type(
+                        active_error
+                    ).__name__
                 # Recovery requires an unfinished batch with a pending final summary.
                 if (
                     credentials_rejected

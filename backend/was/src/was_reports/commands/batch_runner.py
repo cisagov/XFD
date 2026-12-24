@@ -892,10 +892,15 @@ def run_recent_scan_reports(
     finally:
         with preserve_credential_failure(sys.exception()):
             if analyst_batch_id and not dry_run_email and worker_index is None:
+                batch_active_error = sys.exc_info()[1]
+                if batch_active_error is not None:
+                    os.environ["WAS_BATCH_EXECUTION_ERROR"] = type(
+                        batch_active_error
+                    ).__name__
                 analyst_summaries.finish_batch(
                     analyst_batch_id,
                     outcome="failed"
-                    if failed_count or sys.exc_info()[1]
+                    if failed_count or batch_active_error
                     else "completed",
                 )
             if send_assignee_digests and not dry_run_email:
@@ -906,6 +911,7 @@ def run_recent_scan_reports(
                     override_recipients=test_recipients,
                     days_back=days_back,
                 )
+                os.environ.pop("WAS_BATCH_EXECUTION_ERROR", None)
 
     summary = BatchExecutionSummary(
         candidates=len(candidates),
@@ -1164,6 +1170,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     # Third-Party Libraries
                     from was_reports.reporting import analyst_summaries
 
+                    os.environ["WAS_BATCH_EXECUTION_ERROR"] = type(
+                        error
+                    ).__name__
                     with preserve_credential_failure(error):
                         analyst_summaries.finish_batch(
                             analyst_batch_id, outcome="failed"
@@ -1175,6 +1184,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                             override_recipients=test_recipients,
                             days_back=resolved_days_back,
                         )
+                        os.environ.pop("WAS_BATCH_EXECUTION_ERROR", None)
                 raise
         else:
             LOGGER.info("Using existing WAS daily report tracker rows.")
