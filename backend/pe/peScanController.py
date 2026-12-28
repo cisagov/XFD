@@ -752,6 +752,7 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
         }
     # Resolve scans
     scan_list = resolve_scans(scans, task_count=task_count)
+    worker_status: dict[str, dict[str, int]] = {}
     # Check if there are already active workers for scans and enforce limits
     if not local and not queue_only:
         # Get scans requested
@@ -764,26 +765,34 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
                 raise ValueError(f"Unknown scan: {scan_name}")
         # Get the number of active workers for each scan type
         active_counts = get_active_worker_counts()
-        # For each capped scan, check if the number of active workers exceeds the cap
+        # Iterate over each requested scan
+        blocked_error = None
         for scan in scan_list:
+            # Assemble worker status for this scan
             scan_name = scan["scan"]
+            requested = int(scan["count"])
             cap = cast(int, SCAN_CATALOG[scan_name]["max_workers"])
             active = active_counts.get(scan_name, 0)
-            available = cap - active
-            # If no available worker slots, return 409
-            if available <= 0:
-                return {
-                    "statusCode": 409,
-                    "body": json.dumps(
-                        {
-                            "error": (
-                                f"There are already {active} {scan_name} workers active (limit: {cap}). Wait for a worker to finish or manually stop some before retrying."
-                            )
-                        }
-                    ),
-                }
-            # Clamp the requested worker count to the available slots
-            scan["count"] = min(int(scan["count"]), available)
+            available = max(0, cap - active)
+            worker_status[scan_name] = {
+                "requested": requested,
+                "already_active": active,
+                "max_workers": cap,
+                "started": 0,
+            }
+            # If no available worker slots, set a blocked error message
+            if available == 0 and blocked_error is None:
+                blocked_error = f"There are already {active} {scan_name} workers active (limit: {cap}). Wait for a worker to finish or manually stop some before retrying."
+            # Update start count based on available slots
+            scan["count"] = min(requested, available)
+        # If any scan blocked due to worker limits, return 409
+        if blocked_error is not None:
+            return {
+                "statusCode": 409,
+                "body": json.dumps(
+                    {"error": blocked_error, "worker_status": worker_status}
+                ),
+            }
     # Resolve orgs
     org_list = resolve_orgs(orgs) if orgs else []
     # Plan worker API keys
@@ -805,6 +814,11 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
         "started": started,
         "local": local,
     }
+    # Include worker status in the response if available
+    if worker_status:
+        for scan_name, status in worker_status.items():
+            status["started"] = started.get(scan_name, 0)
+        body["worker_status"] = worker_status
     return {"statusCode": 200, "body": json.dumps(body)}
 
 
