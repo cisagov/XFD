@@ -188,6 +188,21 @@ def clean_glossary_text(value: object) -> str:
     return remove_html_tags(str(value))
 
 
+def _cvss_base_from_glossary_entry(entry) -> str:
+    """Return the CVSS base score from a QID glossary entry.
+
+    Qualys changed its XML structure in late 2026 to nest the CVSS base score
+    under CVSS_V3/BASE while leaving the legacy CVSS_BASE field populated with
+    the literal string NA. For reports generated before that change, CVSS_BASE
+    carries the real value and CVSS_V3/BASE is absent. This function tries the
+    new location first and falls back to the legacy field.
+    """
+    v3_base = optional_text(entry, "CVSS_V3/BASE", "")
+    if v3_base and v3_base != "NA":
+        return v3_base
+    return optional_text(entry, "CVSS_BASE")
+
+
 def parse_qid_definitions(report) -> Dict[str, QidDefinition]:
     """Return QID glossary definitions keyed by QID string."""
     qid_elements = report.xpath("./GLOSSARY/QID_LIST/QID")
@@ -204,7 +219,7 @@ def parse_qid_definitions(report) -> Dict[str, QidDefinition]:
             description=clean_glossary_text(entry.DESCRIPTION),
             impact=clean_glossary_text(entry.IMPACT),
             solution=clean_glossary_text(entry.SOLUTION),
-            cvss=optional_text(entry, "CVSS_BASE"),
+            cvss=_cvss_base_from_glossary_entry(entry),
             cve=optional_text(entry, "CVE"),
             cwe=optional_text(entry, "CWE"),
         )

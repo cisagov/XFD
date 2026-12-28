@@ -150,6 +150,11 @@ and email are separate operator actions.
 
 ## Retry runs with a definitive Qualys creation failure
 
+If WAS reported `INVALID_CREDENTIALS`, check `WAS_QUALYS_USERNAME` and
+`WAS_QUALYS_PASSWORD` before contacting Qualys again. If creation timed out
+and the follow-up search failed authentication, reconcile the original
+request first. The report may already exist.
+
 When Qualys definitively rejected the detail report creation (HTTP 400, HTTP
 401, or a cancelled connection) and the operator has confirmed in the Qualys UI
 that no matching report exists, `resume-reconciled-reports` can reset those runs
@@ -220,15 +225,21 @@ every result before applying.
 make resume-reconciled-reports REPORT_RUN_IDS="101,102" APPLY=1 RESUME_CONFIRM=RESUME
 ```
 
-Apply atomically resets each eligible run, then drives report generation,
-S3 archival, and customer email delivery in a single pass. The run is reset to
-running with a new generation lease. Generation finds the existing Qualys report
-IDs from the reconciliation step and proceeds directly to polling and download
-without re-creating the report.
+Apply checks every requested run, then rechecks eligibility under lock and
+claims the entire selection in one transaction. If any claim fails, the
+transaction rolls back before generation, S3 archival or customer email.
+Preview the selection again before retrying.
 
-If any run's state changes between preview and apply, the command stops before
-any reset and exits with a nonzero status. Preview again to confirm current
-state before retrying.
+After all claims succeed, WAS processes the reports in the requested order
+and refreshes waiting leases. Generation reuses reconciled Qualys IDs for
+polling and download, then archives the report in S3 and delivers it to the
+customer.
+
+If Qualys returns `INVALID_CREDENTIALS`, earlier deliveries stand. WAS stops
+generation and restores unstarted runs to their prior recovery state,
+including reconciled IDs. If a lease or tracker changed, or cleanup failed,
+review the affected run and tracker before retrying. Check the failed run
+separately, verify the credentials and preview the remaining IDs.
 
 A successful apply prints a summary of candidates selected, reports generated,
 emails sent, and failures. Check the logs under `local-output/logs/` to review

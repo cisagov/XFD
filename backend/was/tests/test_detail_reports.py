@@ -1,6 +1,7 @@
 """Tests for Qualys detail-report download helpers."""
 
 # Standard Python Libraries
+from io import BytesIO
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -11,7 +12,11 @@ from unittest.mock import Mock, patch
 import requests
 
 # First-Party Libraries
-from was_reports.qualys.qualys_client import QualysClient, QualysRetryPolicy
+from was_reports.qualys.qualys_client import (
+    QualysClient,
+    QualysInvalidCredentialsError,
+    QualysRetryPolicy,
+)
 from was_reports.reporting import detail_reports
 from was_reports.reporting.exceptions import (
     ReportPdfDiskSpaceError,
@@ -107,6 +112,91 @@ class RetryingFakeSession(FakeSession):
 
 class DetailReportsTests(unittest.TestCase):
     """Validate detail-report helper behavior."""
+
+    def test_downloads_stop_on_split_credential_error(self) -> None:
+        """Reject a QPS error before publishing a file or retrying the HTTP status."""
+        body = (
+            b"<ServiceResponse><responseCode>INVALID_CREDENTIALS</responseCode>"
+            b"<errorMessage>private detail</errorMessage></ServiceResponse>"
+        )
+        credentials = QualysCredentials("user", "secret", "qualys.example")
+        for download in (
+            detail_reports.download_report_xml,
+            detail_reports.download_detail_pdf,
+        ):
+            for status in (200, 401, 503):
+                with (
+                    self.subTest(download=download.__name__, status=status),
+                    tempfile.TemporaryDirectory() as directory,
+                    patch("requests.Session.get") as fetch,
+                    patch.object(detail_reports, "REPORT_XML_CHUNK_BYTES", 7),
+                    patch.object(detail_reports, "DETAIL_PDF_CHUNK_BYTES", 7),
+                    patch.dict(
+                        "os.environ",
+                        {
+                            "WAS_QUALYS_DETAIL_PDF_MIN_FREE_BYTES": "1",
+                            "WAS_QUALYS_REPORT_XML_MIN_FREE_BYTES": "1",
+                        },
+                    ),
+                ):
+                    response = requests.Response()
+                    response.status_code = status
+                    response.raw = BytesIO(body)
+                    fetch.return_value = response
+                    output = Path(directory) / "existing"
+                    output.write_bytes(b"preserve")
+                    delays: list[float] = []
+                    with self.assertRaises(QualysInvalidCredentialsError):
+                        download(
+                            "123", output, credentials, sleep_function=delays.append
+                        )
+                    fetch.assert_called_once()
+                    self.assertEqual(delays, [])
+                    self.assertTrue(response.raw.closed)
+                    self.assertEqual(output.read_bytes(), b"preserve")
+                    self.assertEqual(list(Path(directory).iterdir()), [output])
+
+    @patch("requests.Session.get")
+    def test_download_401_without_credential_code_keeps_one_retry(self, fetch) -> None:
+        """Do not misclassify a transient rejection or a phrase inside a report."""
+        rejected = requests.Response()
+        rejected.status_code = 401
+        rejected.raw = BytesIO(b"<html>Unauthorized</html>")
+        content = b"<WAS_WEBAPP_REPORT>INVALID_CREDENTIALS</WAS_WEBAPP_REPORT>"
+        accepted = requests.Response()
+        accepted.status_code = 200
+        accepted.raw = BytesIO(content)
+        fetch.side_effect = [rejected, accepted]
+        delays: list[float] = []
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            "os.environ", {"WAS_QUALYS_REPORT_XML_MIN_FREE_BYTES": "1"}
+        ):
+            output = detail_reports.download_report_xml(
+                "123",
+                Path(directory) / "report.xml",
+                QualysCredentials("user", "secret", "qualys.example"),
+                retry_policy=QualysRetryPolicy(authentication_retry_delay_seconds=3),
+                sleep_function=delays.append,
+            )
+            self.assertEqual(output.read_bytes(), content)
+        self.assertTrue(rejected.raw.closed)
+        self.assertEqual(delays, [3])
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_rejected_poll_stops_immediately(self) -> None:
+        """Do not wait for another status after a credential failure."""
+        connection = FakeConnection(
+            [
+                "<ServiceResponse><responseCode>INVALID_CREDENTIALS</responseCode></ServiceResponse>"
+            ]
+        )
+        sleeper = Mock()
+        with self.assertRaises(QualysInvalidCredentialsError):
+            detail_reports.wait_for_report_completion(
+                QualysClient(connection), "123", sleep_function=sleeper
+            )
+        sleeper.assert_not_called()
+        self.assertEqual(len(connection.calls), 1)
 
     def test_polling_does_not_start_another_request_at_deadline(self) -> None:
         """Bound sleeps and stop before issuing a request after expiry."""

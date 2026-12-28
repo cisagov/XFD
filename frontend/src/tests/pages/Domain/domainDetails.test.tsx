@@ -1,6 +1,6 @@
 // React
 import React from 'react';
-import { Router } from 'react-router-dom';
+import { Route, Router } from 'react-router-dom';
 
 // Testing Library
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -37,6 +37,20 @@ vi.mock('@/context', () => ({
 
 const mockUseDomainApi = vi.mocked(useDomainApi);
 const mockUseAuthContext = vi.mocked(useAuthContext);
+
+const renderDomainDetails = (
+  history: ReturnType<typeof createMemoryHistory>
+) => {
+  return render(
+    <CFThemeProvider>
+      <Router history={history}>
+        <Route path="/inventory/domain/:domainId">
+          <DomainDetails />
+        </Route>
+      </Router>
+    </CFThemeProvider>
+  );
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -100,13 +114,7 @@ describe('DomainDetails API error handling', () => {
       )
     );
 
-    render(
-      <CFThemeProvider>
-        <Router history={history}>
-          <DomainDetails domainId="domain-1" />
-        </Router>
-      </CFThemeProvider>
-    );
+    renderDomainDetails(history);
 
     await waitFor(() => expect(history.location.pathname).toBe('/403'));
   });
@@ -122,13 +130,7 @@ describe('DomainDetails API error handling', () => {
       )
     );
 
-    render(
-      <CFThemeProvider>
-        <Router history={history}>
-          <DomainDetails domainId="domain-1" />
-        </Router>
-      </CFThemeProvider>
-    );
+    renderDomainDetails(history);
 
     await waitFor(() => expect(history.location.pathname).toBe('/404'));
   });
@@ -150,17 +152,30 @@ describe('DomainDetails API error handling', () => {
       initialEntries: ['/inventory/domain/domain-1']
     });
 
-    render(
-      <CFThemeProvider>
-        <Router history={history}>
-          <DomainDetails domainId="domain-1" />
-        </Router>
-      </CFThemeProvider>
-    );
+    renderDomainDetails(history);
 
     expect(
       await screen.findByRole('heading', { name: 'example.com' })
     ).toBeInTheDocument();
     expect(history.location.pathname).toBe('/inventory/domain/domain-1');
+  });
+
+  it('redirects to the 404 page without requesting a domain when the route has no domain ID', async () => {
+    const history = createMemoryHistory({
+      initialEntries: ['/inventory/domain/']
+    });
+
+    render(
+      <CFThemeProvider>
+        <Router history={history}>
+          <Route path="/inventory/domain">
+            <DomainDetails />
+          </Route>
+        </Router>
+      </CFThemeProvider>
+    );
+
+    await waitFor(() => expect(history.location.pathname).toBe('/404'));
+    expect(mockGetDomain).not.toHaveBeenCalled();
   });
 });

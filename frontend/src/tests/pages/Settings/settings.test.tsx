@@ -15,14 +15,6 @@ vi.mock('@/context', () => ({
   useAuthContext: vi.fn()
 }));
 
-vi.mock('@trussworks/react-uswds', () => ({
-  Button: ({ children, onClick, type }: any) => (
-    <button type={type} onClick={onClick}>
-      {children}
-    </button>
-  )
-}));
-
 describe('Settings Component', () => {
   const mockLogout = vi.fn();
 
@@ -73,7 +65,7 @@ describe('Settings Component', () => {
     });
 
     render(<Settings />);
-    expect(screen.getByText(/Member of:$/i)).toBeInTheDocument();
+    expect(screen.getByText('Member of: None')).toBeInTheDocument();
   });
 
   it('calls the logout function when the button is clicked', () => {

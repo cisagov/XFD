@@ -25,7 +25,13 @@ from was_reports.data.standalone_targets import (
     StandaloneTargetError,
     create_standalone_request,
 )
-from was_reports.qualys.qualys_client import create_qualys_client
+from was_reports.qualys.qualys_client import (
+    QualysInvalidCredentialsError,
+    configure_credential_alert,
+    create_qualys_client,
+    preserve_credential_failure,
+    qualys_command,
+)
 from was_reports.qualys.report_data import get_tag_details
 from was_reports.reporting.latex_renderer import validate_filename_component
 from was_reports.utils.env import getenv, require_env
@@ -87,11 +93,12 @@ def run_standalone(args: argparse.Namespace) -> int:
                 password_override=request.password,
             )
     except Exception as error:
-        fail_report_run_by_id(
-            run.id,
-            summarize_report_failure(error),
-            generation_token=run.generation_token,
-        )
+        with preserve_credential_failure(error):
+            fail_report_run_by_id(
+                run.id,
+                summarize_report_failure(error),
+                generation_token=run.generation_token,
+            )
         raise
     # Completion errors must not mark an uploaded report failed and trigger regeneration.
     complete_report_run_by_id(
@@ -112,6 +119,7 @@ def run_standalone(args: argparse.Namespace) -> int:
     return run.id
 
 
+@qualys_command
 def main(argv: list[str] | None = None) -> int:
     """Explicit standalone entry point; never selected by daily batches."""
     configure_logging()
@@ -132,9 +140,10 @@ def main(argv: list[str] | None = None) -> int:
         default=getenv("WAS_REPORT_STAGING_DIRECTORY", DEFAULT_STAGING_DIRECTORY),
     )
     args = parser.parse_args(argv)
+    configure_credential_alert(enabled=args.send_email)
     try:
         run_standalone(args)
-    except OperationCancelledError:
+    except (OperationCancelledError, QualysInvalidCredentialsError):
         raise
     except (
         StandaloneTargetError,

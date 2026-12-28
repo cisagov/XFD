@@ -283,6 +283,16 @@ peScanController:
           scans: ["db_backup"]
           orgs: ["all"]
           taskCount: 1
+    - schedule:
+        name: pe-flare-ident-prune-semi-monthly
+        description: "Semi-monthly flare ident prune script"
+        # Runs the 4th and 19th of every month at 12:00 AM EST / 1:00 AM EDT
+        rate: cron(0 5 4,19 * ? *)
+        enabled: true
+        input:
+          scans: ["flare_ident_prune"]
+          orgs: ["all"]
+          taskCount: 1
   iamRoleStatements:
     - Effect: Allow
       Action:

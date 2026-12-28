@@ -8,6 +8,7 @@ from unittest.mock import Mock, call, patch
 
 # Third-Party Libraries
 # First-Party Libraries
+from was_reports.qualys.qualys_client import QualysInvalidCredentialsError
 from was_reports.reporting import report_retrieval
 from was_reports.utils.operation_lease import (
     OperationLeaseLostError,
@@ -118,6 +119,33 @@ class ReportRetrievalTests(unittest.TestCase):
                 create.assert_not_called()
                 delete.assert_not_called()
                 clear.assert_not_called()
+
+    @patch("was_reports.reporting.report_retrieval.report_data.delete_report")
+    @patch("was_reports.reporting.report_retrieval.retrieve_report_source_data")
+    def test_cleanup_auth_failure_stops_before_next_delete(
+        self, retrieve, delete
+    ) -> None:
+        """Preserve both references when Qualys rejects the first cleanup request."""
+        retrieve.return_value = Mock(
+            report_xml_path=None,
+            xml_report_id="xml-saved",
+            detail_report_id="pdf-saved",
+        )
+        delete.side_effect = QualysInvalidCredentialsError()
+        clear = Mock()
+        with self.assertRaises(QualysInvalidCredentialsError):
+            with report_retrieval.managed_report_source_data(
+                client=self.client,
+                stakeholder_tag="TAG",
+                credentials=self.credentials,
+                resource_root=self.resource_root,
+                output_directory=self.output_directory,
+                python_executable="python3",
+                report_id_clearer=clear,
+            ):
+                pass
+        delete.assert_called_once_with(self.client, "xml-saved")
+        clear.assert_not_called()
 
     def test_cleanup_clears_only_confirmed_deletion(self) -> None:
         """Retain saved IDs after rejected, missing, or uncertain delete responses."""

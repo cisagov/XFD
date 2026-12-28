@@ -1,8 +1,9 @@
 """Combined analyst-summary orchestration without database or SES access."""
 
 # Standard Python Libraries
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, nullcontext, redirect_stderr
 from datetime import date
+from io import StringIO
 import logging
 import os
 import sys
@@ -10,10 +11,15 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 # Third-Party Libraries
+from psycopg2 import OperationalError
 from was_reports import reporting
 from was_reports.commands import batch_runner, update_tracker_cli
 from was_reports.data.daily_report_tracker import TrackerReportCandidate
 from was_reports.data.report_runs import ReportRun
+from was_reports.qualys.qualys_client import (
+    QUALYS_INVALID_CREDENTIALS_EXIT_CODE,
+    QualysInvalidCredentialsError,
+)
 
 
 class BatchSummaryOrchestrationTests(unittest.TestCase):
@@ -108,6 +114,65 @@ class BatchSummaryOrchestrationTests(unittest.TestCase):
         self.assertFalse(attempt["sent"])
         self.summaries.send_batch_summary.assert_called_once()
 
+    def test_worker_signals_rejection_when_attempt_recording_fails(self) -> None:
+        """Retain exit 77 and the reconciliation warning without leaking DB details."""
+        self.prepare_report()
+        self.summaries.record_report_attempt.side_effect = OperationalError(
+            "private detail"
+        )
+        with patch.object(
+            batch_runner,
+            "generate_report_output",
+            side_effect=QualysInvalidCredentialsError(creation_uncertain=True),
+        ), patch.object(
+            batch_runner, "recover_stale_report_operations_in_db"
+        ), patch.object(
+            batch_runner, "configure_logging"
+        ), redirect_stderr(
+            StringIO()
+        ) as errors, self.assertLogs(
+            "was_reports.qualys.qualys_client", level="ERROR"
+        ) as logs:
+            status = batch_runner.main(
+                [
+                    "--recent-scans",
+                    "--skip-tracker-refresh",
+                    "--worker-count",
+                    "2",
+                    "--worker-index",
+                    "0",
+                    "--analyst-batch-id",
+                    "shared-batch",
+                    "--send-email",
+                    "--skip-ready-email-retry",
+                    "--continue-on-error",
+                ]
+            )
+        self.assertEqual(status, QUALYS_INVALID_CREDENTIALS_EXIT_CODE)
+        self.assertIn("INVALID_CREDENTIALS", errors.getvalue())
+        self.assertIn("creation outcome is uncertain", errors.getvalue())
+        self.assertIn("OperationalError", logs.output[0])
+        self.assertNotIn("private detail", errors.getvalue() + str(logs.output))
+        batch_runner.send_report_run_email.assert_not_called()
+
+    def test_summary_error_preserves_original_rejection(self) -> None:
+        """A failed final summary cannot replace the reason a direct batch stopped."""
+        self.prepare_report()
+        rejection = QualysInvalidCredentialsError()
+        batch_runner.generate_report_output.side_effect = rejection
+        self.summaries.finish_batch.side_effect = OperationalError()
+        with self.assertRaises(QualysInvalidCredentialsError) as caught:
+            self.run_reports()
+        self.assertIs(caught.exception, rejection)
+        self.summaries.finish_batch.assert_called_once()
+
+    def test_recording_failure_propagates_without_rejection(self) -> None:
+        """Keep ordinary database failures visible after successful generation."""
+        self.prepare_report()
+        self.summaries.record_report_attempt.side_effect = OperationalError()
+        with self.assertRaises(OperationalError):
+            self.run_reports(send_assignee_digests=False)
+
     def test_worker_records_attempt_without_sending_summary(self) -> None:
         """Parallel workers leave both notification phases to the coordinator."""
         self.prepare_report()
@@ -181,6 +246,19 @@ class BatchSummaryOrchestrationTests(unittest.TestCase):
                 False, preflight_only=True, analyst_batch_id="shared-batch"
             )
         self.assertEqual(self.summaries.mock_calls, [])
+
+    def test_tracker_rejection_survives_result_recording_failure(self) -> None:
+        """Preserve tracker cancellation when PostgreSQL cannot save the result."""
+        rejection = QualysInvalidCredentialsError()
+        self.summaries.record_tracker_result.side_effect = OperationalError()
+        with patch.object(update_tracker_cli, "create_qualys_client"), patch.object(
+            update_tracker_cli, "refresh_daily_tracker", side_effect=rejection
+        ), self.assertRaises(QualysInvalidCredentialsError) as caught:
+            update_tracker_cli.run_update_tracker(
+                False, analyst_batch_id="shared-batch"
+            )
+        self.assertIs(caught.exception, rejection)
+        self.summaries.record_tracker_result.assert_called_once()
 
     def test_tracker_fatal_error_is_recorded_and_reraised(self) -> None:
         """Tracker failures retain safe phase context and cannot begin generation."""

@@ -105,6 +105,10 @@ image does not meet the production-only boundary.
 
 ## Generate One Local Report
 
+The PDF stays local. If Qualys returns `INVALID_CREDENTIALS`, `was-reports`
+attempts a separate [analyst alert](operator-setup-and-commands.md#qualys-credential-alerts)
+through SES. Verify the email-enabled analysts before running this step.
+
 Use a private, timestamped host directory so a prior report is not overwritten:
 
 ```bash
@@ -255,9 +259,10 @@ review every difference before approval.
 
 ## Validate One Candidate Without Sending Email
 
-Run one controlled single-process candidate with email disabled. This validates
-generation and S3 archival, but it is not the production coordinator or a
-parallel-capacity test:
+Run one candidate in a single process to validate generation and S3 archival.
+Test the production coordinator and parallel capacity separately.
+Keep `--dry-run-email` to suppress the analyst alert even if Qualys rejects
+the credentials. Omitting `--send-email` disables report delivery alone.
 
 ```bash
 docker run --rm \
@@ -266,6 +271,7 @@ docker run --rm \
   --recent-scans \
   --tag "${WAS_VALIDATION_TAG}" \
   --skip-tracker-refresh \
+  --dry-run-email \
   --limit 1
 ```
 

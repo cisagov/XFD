@@ -312,11 +312,47 @@ verification. For a failed run with a missing Qualys ID, see the
 Preserve and escalate other uncertain Qualys, S3, analyst,
 standalone, or active database state before any replacement work.
 
+### Qualys credential alerts
+
+When Qualys returns `INVALID_CREDENTIALS`, WAS exits with code `77` and
+attempts a separate plain-text email with the subject
+`WAS alert - Qualys returned INVALID_CREDENTIALS`. Check the configured API
+username and password before retrying. A password may be expired or
+incorrect. The alert contains no report, customer data or API response body.
+
+Configure the SES sender (`WAS_EMAIL_SOURCE`) and enable email on the
+intended `was_assignees` rows. Analyst eligibility depends on `email_enabled`,
+independently of assignment activity. An approved test-recipient override
+restricts the alert to those analysts. Missing or invalid recipients never
+fall back to a customer address. Explicit previews, preflights, email dry
+runs and archive-only standalone and on-demand requests remain email-free.
+
+For coordinated batches, the coordinator stops workers and attempts the alert
+before finalization, even if outstanding claims prevent the final summary.
+Each batch or test replay has its own alert claim. Recovery of the same batch
+cannot resend a claimed alert. Commands without a batch or replay ID attempt
+one alert per invocation. Check the retained console if no alert arrives.
+
+After the [schema update](daily_report_tracker_schema.md#qualys-credential-alert-deployment),
+inspect `credential_alert_status` and `credential_alert_message_id` on the
+corresponding `was_batch_runs` or `was_test_replay_batches` row. A `pending`
+alert has no claim. A `sent` alert has an SES acceptance ID. Confirm delivery
+separately if needed. Investigate `sending` or `held` against SES records
+before considering any manual action. WAS does not automatically retry an
+uncertain alert.
+
 ### Recover a reboot-interrupted production batch
 
-Use this exceptional workflow only when a host interruption left generation
-runs active after the coordinator and all workers stopped. Do not delete the
-Qualys reports or edit `was_report_runs` manually. Preserve the original batch
+Use this workflow when a host interruption or a Qualys credential rejection
+left generation runs active after the coordinator and all workers stopped.
+After `INVALID_CREDENTIALS` (exit code `77`), verify `WAS_QUALYS_USERNAME` and
+`WAS_QUALYS_PASSWORD` before previewing recovery. If `result.json` shows
+`finalization_deferred`, the coordinator left the batch open and its final
+summary pending. Verify worker shutdown and reconcile any uncertain email
+delivery separately. If no generation runs remain active, the recovery command
+cannot finalize the batch. Escalate the pending summary to the batch operator.
+
+Do not delete Qualys reports or edit `was_report_runs` manually. Preserve the original batch
 directory because its immutable `workload.json` defines the only tracker rows
 the recovery command may inspect.
 
@@ -362,6 +398,13 @@ will not finalize the batch while any `running` or `sending` operation remains.
 When all operations are reconciled, it marks the interrupted batch `failed`
 and sends that batch's final summary once. A new production batch may start
 only after a fresh preview shows no active or uncertain operations.
+
+If Qualys returns `INVALID_CREDENTIALS` during generation, recovery stops
+before claiming another report and exits with code `77`. If the failed run
+was the last active operation, WAS marks the batch `failed` and sends the
+authorized final analyst summary. If active operations remain or the check
+fails, the batch stays open. Verify credentials and review the remaining
+operations before attempting recovery again.
 
 For a batch started by `recent-scan-batch-assignee-test`, both preview and
 applied recovery may be given the original approved test recipients:
@@ -585,7 +628,7 @@ The following table is an index, not authorization to run a mutating command.
 | Preview production tmux cleanup | `make recent-scan-batch-cleanup` | Read-only eligible-session review |
 | Apply production tmux cleanup | `make recent-scan-batch-cleanup TMUX_CLEANUP_APPLY=1` | Archives and removes eligible successful sessions |
 | Controlled recipient batch | `make recent-scan-batch-assignee-test TEST_RECIPIENTS="..."` | Production database, S3, and SES writes with recipient override; no Qualys web-application deletion |
-| Refresh report tracker | `make update-tracker` | Qualys reads and tracker writes |
+| Refresh report tracker | `make update-tracker` | Qualys reads, tracker writes and a possible [SES analyst alert](#qualys-credential-alerts) on `INVALID_CREDENTIALS` |
 | Preview tracker rows | `make tracker-table DAYS_BACK=7` | Read-only |
 | Preview manual queue | `make tracker-table REPORT_STATUS=manual DAYS_BACK=7` | Read-only |
 | Review persisted report errors | `make report-errors DAYS_BACK=7` | Read-only |
@@ -746,6 +789,40 @@ After deployment, run the appropriate read-only preflight and one approved
 controlled functional test. Record the commit SHA, image identity, batch or run
 ID, destination, S3 reference, SES message ID, and result without recording
 credentials or report passwords.
+
+## Pre-deployment branch testing
+
+The Makefile default `IMAGE ?= was-reporting` applies to every make target,
+including `was-menu`. Running any make target without an explicit `IMAGE`
+override launches the production `was-reporting` image regardless of which
+branch is checked out. Checking out a feature branch does not change which
+Docker image executes the report.
+
+Build a branch-specific image under a distinct name before testing. This
+preserves the production image:
+
+```bash
+cd "$HOME/code/was_report/backend/was"
+make build IMAGE=was-reporting-<branch-name>
+```
+
+Run on-demand reports against the branch image using an explicit `IMAGE`
+override on the command line:
+
+```bash
+make on-demand-report TAG="CUSTOMER_TAG" SEND_EMAIL=1 \
+  TEST_RECIPIENTS="analyst@example.gov" \
+  IMAGE=was-reporting-<branch-name>
+```
+
+The interactive menu (`make was-menu`) uses the default `was-reporting` image
+and cannot accept an image override at runtime. Use `make on-demand-report`
+with an explicit `IMAGE` override, not `was-menu`, when testing a pre-deployment
+branch image.
+
+Record the branch image name, run ID, S3 path, and SES message ID as evidence
+before opening the pull request. Remove the branch image after the PR is merged
+and the production image is rebuilt from the updated `develop` branch.
 
 ## Recovery and rollback
 

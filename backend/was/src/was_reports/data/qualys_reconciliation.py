@@ -207,6 +207,136 @@ class FailedCreationRunCheck:
     reason: str
 
 
+@dataclass(frozen=True)
+class ResumeState:
+    """Original fields cleared by a resume claim, for unstarted reports only."""
+
+    run_id: int
+    tracker_id: int
+    generation_token: str | None
+    output_path: str | None
+    artifact_type: str | None
+    completed_at: datetime
+    error_message: str | None
+    email_error: str | None
+    email_status: str
+    email_claimed_at: datetime | None
+    detail_status: str | None
+    updated_at: datetime | None
+    report_scan_notes: str | None
+    tracker_updated_at: datetime | None
+    claimed_at: datetime
+
+
+def lock_resume_selection(
+    conn: connection, run_ids: tuple[int, ...]
+) -> dict[int, ResumeState]:
+    """Lock all tags in stable order before the reset helpers lock individual rows."""
+    with conn.cursor() as cursor:
+        cursor.execute("SET LOCAL lock_timeout = '5s'")
+        cursor.execute(
+            """
+            SELECT tracker.tag, runs.stakeholder_tag
+            FROM was_report_runs runs
+            JOIN was_daily_report_tracker tracker ON tracker.id = runs.source_tracker_id
+            WHERE runs.id = ANY(%s)
+            """,
+            (list(run_ids),),
+        )
+        tags = {tag.strip().upper() for row in cursor.fetchall() for tag in row if tag}
+        for tag in sorted(tags):
+            lock_tracker_tag(conn, tag)
+        cursor.execute(
+            """
+            SELECT runs.id, tracker.id, runs.generation_token, runs.output_path,
+                   runs.artifact_type, runs.completed_at, runs.error_message,
+                   runs.email_error, runs.email_status, runs.email_claimed_at,
+                   runs.qualys_detail_report_status, runs.updated_at,
+                   tracker.report_scan_notes, tracker.updated_at, NOW()
+            FROM was_report_runs runs
+            JOIN was_daily_report_tracker tracker ON tracker.id = runs.source_tracker_id
+            WHERE runs.id = ANY(%s) AND runs.status = 'failed'
+            ORDER BY runs.id FOR UPDATE OF runs, tracker
+            """,
+            (list(run_ids),),
+        )
+        return {row[0]: ResumeState(*row) for row in cursor.fetchall()}
+
+
+def refresh_resume_claims(conn: connection, waiting: list[ReportRun]) -> bool:
+    """Keep queued leases alive while an earlier report is generated and sent."""
+    with conn, conn.cursor() as cursor:
+        cursor.execute("SET LOCAL lock_timeout = '5s'")
+        cursor.execute(
+            """
+            UPDATE was_report_runs AS runs SET updated_at = NOW()
+            FROM unnest(%s::bigint[], %s::text[]) AS waiting(id, token)
+            WHERE runs.id = waiting.id AND runs.generation_token = waiting.token
+              AND runs.status = 'running' AND runs.delivery_purpose = 'customer'
+            """,
+            ([run.id for run in waiting], [run.generation_token for run in waiting]),
+        )
+        return cursor.rowcount == len(waiting)
+
+
+def restore_unstarted_resume(
+    conn: connection, original: ResumeState, run: ReportRun
+) -> bool:
+    """Restore a queued failure and its tracker note only under the same lease."""
+    with conn.cursor() as cursor:
+        cursor.execute("SET LOCAL lock_timeout = '5s'")
+        cursor.execute(
+            """
+            UPDATE was_report_runs
+            SET status = 'failed', generation_token = %s, output_path = %s,
+                artifact_type = %s, completed_at = %s, error_message = %s,
+                email_error = %s, email_status = %s, email_claimed_at = %s,
+                qualys_detail_report_status = %s, updated_at = %s
+            WHERE id = %s AND source_tracker_id = %s AND generation_token = %s
+              AND status = 'running' AND delivery_purpose = 'customer'
+              AND email_status = 'pending' AND email_claim_token IS NULL
+              AND emailed_at IS NULL AND completed_at IS NULL
+            """,
+            (
+                original.generation_token,
+                original.output_path,
+                original.artifact_type,
+                original.completed_at,
+                original.error_message,
+                original.email_error,
+                original.email_status,
+                original.email_claimed_at,
+                original.detail_status,
+                original.updated_at,
+                original.run_id,
+                original.tracker_id,
+                run.generation_token,
+            ),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return False
+        cursor.execute(
+            """
+            UPDATE was_daily_report_tracker
+            SET report_scan_notes = %s, updated_at = %s
+            WHERE id = %s AND report_scan_notes IS NULL AND report_sent_date IS NULL
+              AND updated_at = %s
+            """,
+            (
+                original.report_scan_notes,
+                original.tracker_updated_at,
+                original.tracker_id,
+                original.claimed_at,
+            ),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return False
+    conn.commit()
+    return True
+
+
 def _read_reconciled_state(
     conn: connection, run_id: int, *, lock: bool
 ) -> tuple[object, ...] | None:
@@ -311,7 +441,7 @@ def check_reconciled_run_state(conn: connection, run_id: int) -> ReconciledRunCh
 
 
 def claim_reconciled_run_reset(
-    conn: connection, run_id: int
+    conn: connection, run_id: int, *, commit: bool = True
 ) -> tuple[TrackerReportCandidate, ReportRun] | None:
     """Atomically reset one reconciled run to running and clear its failure state.
 
@@ -319,7 +449,8 @@ def claim_reconciled_run_reset(
     run row to running with a new generation token, and clears the
     uncertain-creation failure note from the linked tracker row. Returns the
     candidate info and claimed run on success, or None if state changed since
-    the preview and the run was not reclaimed.
+    the preview and the run was not reclaimed. Pass commit=False to include
+    this claim in an atomic selection. A failed claim rolls back the selection.
 
     Every artifact that was attempted during the failed run must have its ID
     attached before this function is called. Artifacts whose status is NULL
@@ -406,7 +537,8 @@ def claim_reconciled_run_reset(
             if cursor.fetchone() is None:
                 conn.rollback()
                 return None
-        conn.commit()
+        if commit:
+            conn.commit()
     except Exception:
         conn.rollback()
         raise
@@ -536,7 +668,7 @@ def check_failed_creation_run_state(
 
 
 def claim_failed_creation_run_reset(
-    conn: connection, run_id: int
+    conn: connection, run_id: int, *, commit: bool = True
 ) -> tuple[TrackerReportCandidate, ReportRun] | None:
     """Atomically reset a definitively-failed creation run for a fresh Qualys attempt.
 
@@ -549,6 +681,7 @@ def claim_failed_creation_run_reset(
     to running with a new generation token, clears MANUAL failure notes from the
     linked tracker row, and clears both Qualys status columns. Returns the candidate
     info and claimed run on success, or None if state changed since preview.
+    Pass commit=False to defer committing until every selected claim succeeds.
     """
     generation_token = str(uuid4())
     try:
@@ -623,7 +756,8 @@ def claim_failed_creation_run_reset(
             if cursor.fetchone() is None:
                 conn.rollback()
                 return None
-        conn.commit()
+        if commit:
+            conn.commit()
     except Exception:
         conn.rollback()
         raise

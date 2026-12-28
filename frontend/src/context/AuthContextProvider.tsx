@@ -3,6 +3,8 @@ import React, { useState, useCallback, useEffect, useMemo } from 'react';
 
 // Material-UI Components
 import Alert, { AlertProps } from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import CircularProgress from '@mui/material/CircularProgress';
 import Snackbar from '@mui/material/Snackbar';
 
 // Node Packages
@@ -212,6 +214,21 @@ export const AuthContextProvider: React.FC<AuthContextProviderProps> = ({
     [authUser, touVersion]
   );
 
+  const loadingDisplay = (
+    <Box
+      role="status"
+      aria-label="Loading"
+      sx={{
+        position: 'fixed',
+        zIndex: 999,
+        top: '50%',
+        left: '50%',
+        transform: 'translate(-50%, -50%)'
+      }}
+    >
+      <CircularProgress />
+    </Box>
+  );
   return (
     <AuthContext.Provider
       value={{
@@ -237,12 +254,7 @@ export const AuthContextProvider: React.FC<AuthContextProviderProps> = ({
         ...api
       }}
     >
-      {api.loading && (
-        <div className="cisa-crossfeed-loading">
-          <div></div>
-          <div></div>
-        </div>
-      )}
+      {api.loading && loadingDisplay}
       {feedbackMessage && (
         <Snackbar
           open={!!feedbackMessage}

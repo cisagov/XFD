@@ -18,6 +18,7 @@ from was_reports.data.manual_recovery import (
     RECOVERY_CAUSES,
     check_manual_report_recovery_by_id,
 )
+from was_reports.qualys.qualys_client import qualys_command
 from was_reports.storage.s3_reports import S3_STORAGE
 from was_reports.utils.env import getenv, require_env
 from was_reports.utils.logging_config import configure_logging
@@ -123,6 +124,7 @@ def _validate_arguments(arguments: argparse.Namespace) -> str | None:
         raise ValueError(str(error)) from error
 
 
+@qualys_command
 def main(argv: Sequence[str] | None = None) -> int:
     """Preview all selected rows, then recover them only after confirmation."""
     configure_logging()

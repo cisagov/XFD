@@ -550,6 +550,7 @@ def insert_shodan_vulns(vuln_data, failed):
     return failed
 
 
+# TODO: Update from_cidr with CRASM-4820
 def get_current_ips_by_org(org_abbrv):
     """
     Get all IPs that are marked as current for the specified org.
@@ -568,7 +569,8 @@ def get_current_ips_by_org(org_abbrv):
         on i.organizations_uid = o.organizations_uid
     WHERE
         o.cyhy_db_name = %s AND
-        i.current=True
+        i.current=True AND
+        i.from_cidr='true'
     ORDER BY
         cyhy_db_name
     """

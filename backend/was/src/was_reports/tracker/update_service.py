@@ -8,6 +8,7 @@ from dataclasses import fields, replace
 from datetime import date, datetime, timedelta
 import hashlib
 import logging
+import sys
 import time
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -34,7 +35,11 @@ from was_reports.qualys.qualys_admin import (
     delete_webapp,
     find_webapp_identity,
 )
-from was_reports.qualys.qualys_client import QualysClient
+from was_reports.qualys.qualys_client import (
+    QualysClient,
+    QualysInvalidCredentialsError,
+    preserve_credential_failure,
+)
 from was_reports.qualys.report_data import count_webapps
 from was_reports.tracker.assignments import round_robin_assignee
 from was_reports.tracker.models import (
@@ -419,10 +424,11 @@ def update_tracker(
                     execution_key,
                 )
             finally:
-                conn.rollback()
-                with conn.cursor() as cursor:
-                    cursor.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
-                conn.commit()
+                with preserve_credential_failure(sys.exception()):
+                    conn.rollback()
+                    with conn.cursor() as cursor:
+                        cursor.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+                    conn.commit()
     finally:
         close(conn)
     return persisted_count
@@ -948,21 +954,25 @@ def update_execution(
                 item.tag,
                 exception_details(logged_error),
             )
-        conn.rollback()
-        with conn.cursor() as cursor:
-            cursor.execute(
-                "UPDATE was_daily_report_tracker SET template = NULL, report_scan_notes = %s "
-                "WHERE id = %s AND report_scan_notes = %s",
-                (
-                    failure_note,
-                    row_id,
-                    QUALYS_DELETION_PENDING_NOTE,
-                ),
-            )
-            failure_recorded = cursor.rowcount == 1
-        if failure_recorded:
-            record_tracker_digest_failure(row_id, conn)
-        conn.commit()
+        with preserve_credential_failure(logged_error):
+            conn.rollback()
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE was_daily_report_tracker SET template = NULL, report_scan_notes = %s "
+                    "WHERE id = %s AND report_scan_notes = %s",
+                    (
+                        failure_note,
+                        row_id,
+                        QUALYS_DELETION_PENDING_NOTE,
+                    ),
+                )
+                failure_recorded = cursor.rowcount == 1
+            if failure_recorded:
+                record_tracker_digest_failure(row_id, conn)
+            conn.commit()
+        if isinstance(logged_error, QualysInvalidCredentialsError):
+            # Preserve the deletion claim outcome before stopping the refresh.
+            raise logged_error from None
         if not failure_recorded:
             raise
         return 1
