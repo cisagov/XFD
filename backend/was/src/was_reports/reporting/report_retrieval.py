@@ -14,7 +14,7 @@ from was_reports.data.report_runs import ActiveReportOperationError
 
 # First-Party Libraries
 from was_reports.qualys import report_data
-from was_reports.qualys.qualys_client import QualysClient
+from was_reports.qualys.qualys_client import QualysClient, QualysInvalidCredentialsError
 from was_reports.reporting import detail_reports
 from was_reports.utils.logging_config import exception_details
 from was_reports.utils.operation_cancellation import cancellable_sleep
@@ -271,7 +271,11 @@ def managed_report_source_data(
                     "Qualys %s deletion was not confirmed; retaining its reference.",
                     label,
                 )
-        except (ActiveReportOperationError, OperationLeaseLostError):
+        except (
+            ActiveReportOperationError,
+            OperationLeaseLostError,
+            QualysInvalidCredentialsError,
+        ):
             raise
         except Exception as error:
             LOGGER.warning(

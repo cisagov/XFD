@@ -94,7 +94,7 @@ become separate administrative commands rather than scheduled batch behavior.
 | --- | --- | --- | --- | --- |
 | `--xml` | `create_webapp_report_v2`, `get_report`, XML file write | `was-export-xml` | Implemented | Noninteractive container command generates sanitized XML for a stakeholder tag and deletes the temporary Qualys report. Live Qualys validation remains pending. |
 | `--details-only` | `get_app_id`, `create_details_report`, `download_report` | Deprecated file-driven workflow | Deprecated | The operator-supplied CSV mechanism is deprecated. If the capability is retained, discover web applications by stakeholder tag through Qualys instead of requiring a local list file. |
-| `--list` | `app_numbering` | `was-inventory` | Implemented | Read-only container command lists WAS stakeholder tags and web application counts. |
+| `--list` | `app_numbering` | `was-inventory` | Implemented | Lists WAS stakeholder tags and web application counts. On `INVALID_CREDENTIALS`, it attempts an [analyst alert](operator-setup-and-commands.md#qualys-credential-alerts) through SES. |
 | `--add-tag` | `get_app_id`, `get_tag_id`, `add_tag` | `was-admin add-tag` | Implemented | Accepts an exact URL and tag directly, safely builds XML, and requires `--confirm`. Live Qualys validation remains pending. |
 | `--remove-tag` | `get_app_id`, `get_tag_id`, `remove_tag` | `was-admin remove-tag` | Implemented | Accepts an exact URL and tag directly, safely builds XML, and requires `--confirm`. Live Qualys validation remains pending. |
 | `--false-positive` | `falsepos` | `was-admin false-positive` | Implemented | Accepts one finding ID and comment directly, safely builds XML, and requires `--confirm`. Live Qualys validation remains pending. |

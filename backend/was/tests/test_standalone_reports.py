@@ -12,6 +12,7 @@ from was_mailer.message import recipient_addresses
 from was_reports.commands import standalone_cli
 from was_reports.data import standalone_targets
 from was_reports.data.report_runs import ActiveReportOperationError
+from was_reports.qualys.qualys_client import QualysInvalidCredentialsError
 from was_reports.qualys.report_data import parse_tag_details
 
 
@@ -174,6 +175,17 @@ class StandaloneCommandTests(unittest.TestCase):
         self.services["generate_report_output"].side_effect = RuntimeError("failure")
         with self.assertRaises(RuntimeError):
             standalone_cli.run_standalone(self.args)
+        self.services["fail_report_run_by_id"].assert_called_once()
+        self.services["send_report_run_email"].assert_not_called()
+
+    def test_credential_rejection_survives_failure_recording_error(self):
+        """Preserve the original rejection and skip delivery if recording fails."""
+        rejection = QualysInvalidCredentialsError()
+        self.services["generate_report_output"].side_effect = rejection
+        self.services["fail_report_run_by_id"].side_effect = RuntimeError()
+        with self.assertRaises(QualysInvalidCredentialsError) as caught:
+            standalone_cli.run_standalone(self.args)
+        self.assertIs(caught.exception, rejection)
         self.services["fail_report_run_by_id"].assert_called_once()
         self.services["send_report_run_email"].assert_not_called()
 

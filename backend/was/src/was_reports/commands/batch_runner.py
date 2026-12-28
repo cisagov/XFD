@@ -12,7 +12,7 @@ import subprocess  # nosec B404
 import sys
 from tempfile import TemporaryDirectory, gettempdir
 from time import monotonic
-from typing import List, Optional, cast
+from typing import Callable, List, Optional, cast
 from uuid import uuid4
 
 # Third-Party Libraries
@@ -45,6 +45,13 @@ from was_reports.data.report_runs import (
     touch_report_run_by_id,
 )
 from was_reports.data.stakeholders import list_due_stakeholders_for_report
+from was_reports.qualys.qualys_client import (
+    QualysInvalidCredentialsError,
+    configure_credential_alert,
+    notify_credential_failure,
+    preserve_credential_failure,
+    qualys_command,
+)
 from was_reports.qualys.report_data import QualysReportCreationUncertainError
 from was_reports.reporting.exceptions import (
     ReportXmlDiskSpaceError,
@@ -140,6 +147,9 @@ def current_epoch_seconds() -> int:
 
 def summarize_report_failure(exception: Exception) -> str:
     """Return a safe report failure summary for database storage."""
+    if isinstance(exception, QualysInvalidCredentialsError):
+        return str(exception)
+
     if isinstance(exception, QualysReportCreationUncertainError):
         return (
             "Qualys report creation outcome is uncertain; reconcile before retrying. "
@@ -409,7 +419,7 @@ def run_due_reports(
                 output_path=output_reference,
                 artifact_type="pdf",
             )
-        except OperationCancelledError as exception:
+        except (OperationCancelledError, QualysInvalidCredentialsError) as exception:
             record_generation_failure(
                 report_run,
                 summarize_report_failure(exception),
@@ -463,6 +473,7 @@ def run_recent_scan_reports(
     recovery_causes: dict[int, str] | None = None,
     pre_claimed_candidates: list[tuple[TrackerReportCandidate, ReportRun]]
     | None = None,
+    on_pre_claimed_start: Callable[[ReportRun], None] | None = None,
 ) -> BatchExecutionSummary:
     """Generate and deliver reports for recent tracker rows with delivery gaps.
 
@@ -470,6 +481,8 @@ def run_recent_scan_reports(
     bypassed entirely. Each (TrackerReportCandidate, ReportRun) pair must
     already be claimed to running state by the caller. Use this path for runs
     that were reset by claim_reconciled_run_reset after Qualys reconciliation.
+    on_pre_claimed_start releases a run from the caller's recovery list when
+    its generation or notification attempt begins, after preflight checks.
     """
     pre_claimed_map: dict[int, ReportRun] = {}
     capacity_continuation = False
@@ -672,6 +685,8 @@ def run_recent_scan_reports(
                 attempt_report_run_id = report_run.id
                 run_context = bind_logging_context(report_run_id=report_run.id)
                 attempt_started = monotonic()
+                if on_pre_claimed_start is not None and candidate.id in pre_claimed_map:
+                    on_pre_claimed_start(report_run)
                 if candidate.template in NO_REPORT_TEMPLATES:
                     try:
                         complete_report_run_by_id(
@@ -755,12 +770,28 @@ def run_recent_scan_reports(
                     generated_count += 1
                     generation_duration = monotonic() - attempt_started
                     attempt_started = None
-                except OperationCancelledError as exception:
+                except (
+                    OperationCancelledError,
+                    QualysInvalidCredentialsError,
+                ) as exception:
                     record_generation_failure(
                         report_run,
                         summarize_report_failure(exception),
                         exception,
                     )
+                    if pre_claimed_map and isinstance(
+                        exception, QualysInvalidCredentialsError
+                    ):
+                        # Resume claims every run up front. Release only the
+                        # unattempted claims with their original lease tokens.
+                        for pending_candidate in candidates[candidate_index:]:
+                            record_generation_failure(
+                                pre_claimed_map[pending_candidate.id],
+                                "Generation not started. {}".format(
+                                    QualysInvalidCredentialsError()
+                                ),
+                                exception,
+                            )
                     raise
                 except Exception as exception:
                     attempt_error = type(exception).__name__
@@ -821,58 +852,71 @@ def run_recent_scan_reports(
                 try:
                     if analyst_batch_id and attempted and not dry_run_email:
                         active_error = sys.exc_info()[1]
-                        analyst_summaries.record_report_attempt(
-                            analyst_batch_id,
-                            candidate.id,
-                            duration_seconds=(
-                                monotonic() - cast(float, attempt_started)
-                                if attempt_started is not None
-                                else generation_duration
-                            ),
-                            generated=(
-                                notification_completed
-                                or generated_count > before_generated
-                            ),
-                            sent=sent_count > before_sent,
-                            error=(
-                                attempt_error
-                                or (
-                                    type(active_error).__name__
-                                    if active_error
+                        with preserve_credential_failure(active_error):
+                            analyst_summaries.record_report_attempt(
+                                analyst_batch_id,
+                                candidate.id,
+                                duration_seconds=(
+                                    monotonic() - cast(float, attempt_started)
+                                    if attempt_started is not None
+                                    else generation_duration
+                                ),
+                                generated=(
+                                    notification_completed
+                                    or generated_count > before_generated
+                                ),
+                                sent=sent_count > before_sent,
+                                error=(
+                                    attempt_error
+                                    or (
+                                        type(active_error).__name__
+                                        if active_error
+                                        else None
+                                    )
+                                ),
+                                report_run_id=attempt_report_run_id,
+                                delivery_duration_seconds=(
+                                    monotonic() - delivery_started
+                                    if delivery_started is not None
                                     else None
-                                )
-                            ),
-                            report_run_id=attempt_report_run_id,
-                            delivery_duration_seconds=(
-                                monotonic() - delivery_started
-                                if delivery_started is not None
-                                else None
-                            ),
-                            artifact_type=(
-                                "notification"
-                                if candidate.template in NO_REPORT_TEMPLATES
-                                else "pdf"
-                            ),
-                        )
+                                ),
+                                artifact_type=(
+                                    "notification"
+                                    if candidate.template in NO_REPORT_TEMPLATES
+                                    else "pdf"
+                                ),
+                            )
                 finally:
                     if run_context is not None:
                         reset_logging_context(run_context)
                     reset_logging_context(candidate_context)
 
+    except QualysInvalidCredentialsError:
+        notify_credential_failure()
+        raise
     finally:
-        if analyst_batch_id and not dry_run_email and worker_index is None:
-            analyst_summaries.finish_batch(
-                analyst_batch_id,
-                outcome="failed" if failed_count or sys.exc_info()[1] else "completed",
-            )
-        if send_assignee_digests and not dry_run_email:
-            LOGGER.info("Phase 5/5: Sending combined analyst batch summary.")
-            analyst_summaries.send_batch_summary(
-                analyst_batch_id,
-                source_email=source_email or require_env("WAS_EMAIL_SOURCE"),
-                override_recipients=test_recipients,
-                days_back=days_back,
-            )
+        with preserve_credential_failure(sys.exception()):
+            if analyst_batch_id and not dry_run_email and worker_index is None:
+                batch_active_error = sys.exc_info()[1]
+                if batch_active_error is not None:
+                    os.environ["WAS_BATCH_EXECUTION_ERROR"] = type(
+                        batch_active_error
+                    ).__name__
+                analyst_summaries.finish_batch(
+                    analyst_batch_id,
+                    outcome="failed"
+                    if failed_count or batch_active_error
+                    else "completed",
+                )
+            if send_assignee_digests and not dry_run_email:
+                LOGGER.info("Phase 5/5: Sending combined analyst batch summary.")
+                analyst_summaries.send_batch_summary(
+                    analyst_batch_id,
+                    source_email=source_email or require_env("WAS_EMAIL_SOURCE"),
+                    override_recipients=test_recipients,
+                    days_back=days_back,
+                )
+                os.environ.pop("WAS_BATCH_EXECUTION_ERROR", None)
 
     summary = BatchExecutionSummary(
         candidates=len(candidates),
@@ -1036,6 +1080,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+@qualys_command
 def main(argv: Optional[List[str]] = None) -> int:
     """Run scheduled WAS report generation."""
     configure_logging()
@@ -1100,6 +1145,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             and not args.preflight_only
         ):
             analyst_batch_id = analyst_batch_id or str(uuid4())
+        configure_credential_alert(
+            enabled=not args.dry_run_email and not args.preflight_only,
+            batch_id=analyst_batch_id,
+            override_recipients=test_recipients,
+            source_email=args.source_email,
+        )
         if not args.skip_tracker_refresh and not args.preflight_only:
             LOGGER.info("Updating the WAS daily report tracker.")
             tracker_options = {}
@@ -1113,7 +1164,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     stakeholder_tag=stakeholder_tag,
                     **tracker_options,
                 )
-            except Exception:
+            except Exception as error:
+                if isinstance(error, QualysInvalidCredentialsError):
+                    notify_credential_failure()
                 if (
                     args.send_assignee_digests
                     and analyst_batch_id
@@ -1122,14 +1175,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                     # Third-Party Libraries
                     from was_reports.reporting import analyst_summaries
 
-                    analyst_summaries.finish_batch(analyst_batch_id, outcome="failed")
-                    analyst_summaries.send_batch_summary(
-                        analyst_batch_id,
-                        source_email=args.source_email
-                        or require_env("WAS_EMAIL_SOURCE"),
-                        override_recipients=test_recipients,
-                        days_back=resolved_days_back,
-                    )
+                    os.environ["WAS_BATCH_EXECUTION_ERROR"] = type(error).__name__
+                    with preserve_credential_failure(error):
+                        analyst_summaries.finish_batch(
+                            analyst_batch_id, outcome="failed"
+                        )
+                        analyst_summaries.send_batch_summary(
+                            analyst_batch_id,
+                            source_email=args.source_email
+                            or require_env("WAS_EMAIL_SOURCE"),
+                            override_recipients=test_recipients,
+                            days_back=resolved_days_back,
+                        )
+                        os.environ.pop("WAS_BATCH_EXECUTION_ERROR", None)
                 raise
         else:
             LOGGER.info("Using existing WAS daily report tracker rows.")

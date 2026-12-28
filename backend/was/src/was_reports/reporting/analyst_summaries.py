@@ -32,7 +32,7 @@ from was_reports.reporting.report_transformer import spreadsheet_safe_field
 from was_reports.utils.capacity_scope import capacity_tracker_ids
 from was_reports.utils.capacity_telemetry import emit_metric
 from was_reports.utils.database import connect
-from was_reports.utils.env import getenv
+from was_reports.utils.env import getenv, require_env
 
 LOGGER = logging.getLogger(__name__)
 
@@ -673,6 +673,87 @@ def _recipients(override_recipients):
     return recipients
 
 
+def _transition_credential_alert(
+    batch_id: str | None,
+    replay_id: str | None,
+    status: str,
+    message_id: str | None = None,
+) -> bool:
+    """Claim a pending alert or record the outcome of an existing claim."""
+    if replay_id is not None:
+        query = (
+            "UPDATE was_test_replay_batches SET credential_alert_status=%s, "
+            "credential_alert_message_id=%s WHERE replay_id=%s "
+            "AND credential_alert_status=%s RETURNING replay_id"
+        )
+    elif batch_id is not None:
+        query = (
+            "UPDATE was_batch_runs SET credential_alert_status=%s, "
+            "credential_alert_message_id=%s, updated_at=now() WHERE batch_id=%s "
+            "AND credential_alert_status=%s RETURNING batch_id"
+        )
+    else:
+        # A one-off CLI invocation has no durable batch identity.
+        return True
+    previous = "pending" if status == "sending" else "sending"
+    return bool(
+        _execute(query, (status, message_id, replay_id or batch_id, previous), True)
+    )
+
+
+def send_credential_alert(
+    *,
+    batch_id: str | None = None,
+    override_recipients: str | None = None,
+    source_email: str | None = None,
+    replay_id: str | None = None,
+) -> bool:
+    """Send a fixed analyst-only warning once per batch or standalone command.
+
+    A batch claim commits before contacting SES. An uncertain result stays
+    held for review. Return False if no recipients or no claim are available.
+    """
+    # Import here to avoid the mailer's dependency on reporting modules.
+    # Third-Party Libraries
+    from was_mailer.email_reports import send_message
+
+    if replay_id is not None and (batch_id is not None or not override_recipients):
+        raise ValueError(
+            "A replay alert requires a separate identity and approved recipients."
+        )
+    recipients = _recipients(override_recipients)
+    if not recipients:
+        LOGGER.warning("Qualys credential alert skipped. No email-enabled analysts.")
+        return False
+    message = EmailMessage()
+    message["From"] = source_email or require_env("WAS_EMAIL_SOURCE")
+    message["To"] = ", ".join(recipients)
+    message["Subject"] = "WAS alert - Qualys returned INVALID_CREDENTIALS"
+    message.set_content(
+        "WAS stopped the current task because Qualys returned INVALID_CREDENTIALS.\n\n"
+        "The Qualys API user password is likely expired or incorrect. "
+        "Verify the configured username and password before running any more "
+        "Qualys API tasks. Do not send credentials by email.\n\n"
+        "Review the WAS logs and any interrupted reports before resuming."
+    )
+    if not _transition_credential_alert(batch_id, replay_id, "sending"):
+        LOGGER.info("Qualys credential alert has no pending batch claim.")
+        return False
+    try:
+        message_id = send_message(create_ses_client(), message)
+        if not _transition_credential_alert(batch_id, replay_id, "sent", message_id):
+            raise RuntimeError("Qualys credential alert claim changed during delivery.")
+    except Exception as error:
+        _transition_credential_alert(batch_id, replay_id, "held")
+        raise RuntimeError(
+            "Qualys credential alert delivery unconfirmed ({}).".format(
+                type(error).__name__
+            )
+        ) from None
+    LOGGER.info("SES accepted the Qualys credential alert.")
+    return True
+
+
 def _deliver(
     batch_id,
     phase,
@@ -887,6 +968,9 @@ def send_batch_summary(
         ("Outcome", outcome or "running"),
         ("Completion time", finished or "Not finished; elapsed time is provisional"),
     ]
+    execution_error = getenv("WAS_BATCH_EXECUTION_ERROR")
+    if execution_error and outcome == "failed":
+        batch_rows.append(("Failure reason", execution_error))
     if continuation:
         batch_rows.extend(
             (
