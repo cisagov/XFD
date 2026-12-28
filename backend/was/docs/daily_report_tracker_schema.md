@@ -116,6 +116,35 @@ environment-specific, reviewed migration. If that comparison or migration is
 not available, deployment is blocked. Application startup does not perform this
 work.
 
+### Qualys credential alert deployment
+
+Before deploying the alert code, compare the existing schema with the
+canonical creation script. For databases that have both `was_batch_runs` and
+`was_test_replay_batches` but lack the alert columns, review
+[`add_qualys_credential_alert.sql`](../schema/add_qualys_credential_alert.sql)
+with the DBA. Apply the script once through the approved process to production
+and any existing capacity clones after taking a backup and stopping writers.
+The script adds both columns on both tables in one transaction with a
+five-second lock timeout. New databases use the canonical creation script.
+
+Verify that this query returns four rows. Each table should have a required
+`credential_alert_status` defaulting to `pending` and a nullable
+`credential_alert_message_id`. Existing rows start pending. Deployment does
+not send historical alerts.
+
+```sql
+SELECT table_name, column_name, is_nullable, column_default
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name IN ('was_batch_runs', 'was_test_replay_batches')
+  AND column_name IN ('credential_alert_status', 'credential_alert_message_id')
+ORDER BY table_name, column_name;
+```
+
+If the columns are missing, a batch alert cannot claim delivery. WAS logs
+the failure and still exits with code `77`. An application rollback can leave
+the additive columns in place to preserve delivery evidence.
+
 ### Additive batch-lineage deployment
 
 The SQL in this section is a one-time migration for the specific

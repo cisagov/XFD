@@ -19,7 +19,8 @@ from was_reports.utils.passwords import (
 # This is a recovery-cause identifier, not an authentication secret.
 PASSWORD_VALIDATION = "password-validation"  # nosec B105
 QUALYS_READ_TIMEOUT = "qualys-read-timeout"
-RECOVERY_CAUSES = frozenset({PASSWORD_VALIDATION, QUALYS_READ_TIMEOUT})
+HTTP_ERROR_400 = "http-400"
+RECOVERY_CAUSES = frozenset({PASSWORD_VALIDATION, QUALYS_READ_TIMEOUT, HTTP_ERROR_400})
 FAILURE_NOTES = {
     PASSWORD_VALIDATION: frozenset(
         {
@@ -31,6 +32,11 @@ FAILURE_NOTES = {
         {
             "MANUAL: Report generation failed: ReadTimeout occurred during report generation.",
             "MANUAL: Report generation failed: QualysReadTimeout occurred during report generation.",
+        }
+    ),
+    HTTP_ERROR_400: frozenset(
+        {
+            "MANUAL: Report generation failed: HTTPError; HTTP=400 occurred during report generation.",
         }
     ),
 }
@@ -283,6 +289,8 @@ def claim_manual_report_recovery(
                     email_error = NULL,
                     email_status = %s,
                     email_claimed_at = NULL,
+                    qualys_detail_report_status = NULL,
+                    qualys_xml_report_status = NULL,
                     updated_at = NOW()
                 WHERE id = %s
                   AND stakeholder_tag = %s

@@ -1349,6 +1349,10 @@ def retry_failed_report_run_for_tracker(
                 WHERE source_tracker_id = %s
                   AND status = %s
                   AND delivery_purpose = 'customer'
+                  AND (qualys_detail_report_id IS NOT NULL OR
+                       qualys_detail_report_status IS DISTINCT FROM 'REPLACEMENT_REQUESTED')
+                  AND (qualys_xml_report_id IS NOT NULL OR
+                       qualys_xml_report_status IS DISTINCT FROM 'REPLACEMENT_REQUESTED')
                   AND NOT EXISTS (
                       SELECT 1
                       FROM was_report_runs AS active_run

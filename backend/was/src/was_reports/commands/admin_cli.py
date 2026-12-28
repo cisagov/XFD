@@ -16,7 +16,11 @@ from was_reports.qualys.qualys_admin import (
     reactivate_webapp,
     update_webapp_tag,
 )
-from was_reports.qualys.qualys_client import QualysClient, create_qualys_client
+from was_reports.qualys.qualys_client import (
+    QualysClient,
+    create_qualys_client,
+    qualys_command,
+)
 from was_reports.qualys.report_data import get_tag_id
 from was_reports.utils.logging_config import configure_logging
 
@@ -223,6 +227,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+@qualys_command
 def main(argv: Optional[List[str]] = None) -> int:
     """Run one guarded Qualys WAS administration operation."""
     configure_logging()

@@ -4,4 +4,4 @@
 from was_reports.commands.backfill_tracker_timestamps import main
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

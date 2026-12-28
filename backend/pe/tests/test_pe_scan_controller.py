@@ -1,11 +1,12 @@
 """Tests for peScanController scan/org resolution."""
-
 # Standard Python Libraries
 import os
 import unittest
 from unittest.mock import MagicMock, mock_open, patch
 
 # Third-Party Libraries
+from botocore.exceptions import ClientError
+from pe import peScanController
 from pe.peScanController import (
     queue_name_for_scan,
     queue_url_for_scan,
@@ -254,3 +255,227 @@ class FetchOrgsFromDbTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FargateTaskBatchingTests(unittest.TestCase):
+    """Verify Fargate task batching respects the 10-task-per-call API limit."""
+
+    @patch.dict(
+        os.environ,
+        {
+            "PE_FARGATE_CLUSTER_NAME": "test-cluster",
+            "PE_FARGATE_TASK_DEFINITION_NAME": "test-task",
+            "FARGATE_SG_ID": "sg-test",
+            "FARGATE_SUBNET_ID": "subnet-test",
+        },
+    )
+    @patch.object(peScanController, "queue_url_for_scan", return_value="test-queue")
+    @patch.object(peScanController.boto3, "client")
+    def test_count_10_makes_single_call(self, mock_client, _mock_queue_url):
+        """A request for exactly 10 tasks should make one run_task call."""
+        run_task = mock_client.return_value.run_task
+        run_task.return_value = {
+            "tasks": [{"taskArn": f"arn:aws:ecs:task:{i}"} for i in range(10)]
+        }
+
+        peScanController.start_fargate_tasks([{"scan": "dnstwist", "count": 10}])
+
+        self.assertEqual(run_task.call_count, 1)
+        self.assertEqual(run_task.call_args.kwargs["count"], 10)
+
+    @patch.dict(
+        os.environ,
+        {
+            "PE_FARGATE_CLUSTER_NAME": "test-cluster",
+            "PE_FARGATE_TASK_DEFINITION_NAME": "test-task",
+            "FARGATE_SG_ID": "sg-test",
+            "FARGATE_SUBNET_ID": "subnet-test",
+        },
+    )
+    @patch.object(peScanController, "queue_url_for_scan", return_value="test-queue")
+    @patch.object(peScanController.boto3, "client")
+    def test_count_11_makes_two_calls(self, mock_client, _mock_queue_url):
+        """A request for 11 tasks should make two calls: 10 + 1."""
+        run_task = mock_client.return_value.run_task
+
+        def side_effect(*args, **kwargs):
+            count = kwargs.get("count", 1)
+            return {
+                "tasks": [{"taskArn": f"arn:aws:ecs:task:{i}"} for i in range(count)]
+            }
+
+        run_task.side_effect = side_effect
+
+        peScanController.start_fargate_tasks([{"scan": "dnstwist", "count": 11}])
+
+        self.assertEqual(run_task.call_count, 2)
+        self.assertEqual(run_task.call_args_list[0].kwargs["count"], 10)
+        self.assertEqual(run_task.call_args_list[1].kwargs["count"], 1)
+
+    @patch.dict(
+        os.environ,
+        {
+            "PE_FARGATE_CLUSTER_NAME": "test-cluster",
+            "PE_FARGATE_TASK_DEFINITION_NAME": "test-task",
+            "FARGATE_SG_ID": "sg-test",
+            "FARGATE_SUBNET_ID": "subnet-test",
+        },
+    )
+    @patch.object(peScanController, "queue_url_for_scan", return_value="test-queue")
+    @patch.object(peScanController.boto3, "client")
+    def test_count_25_makes_three_calls(self, mock_client, _mock_queue_url):
+        """A request for 25 tasks should make three calls: 10 + 10 + 5."""
+        run_task = mock_client.return_value.run_task
+
+        def side_effect(*args, **kwargs):
+            count = kwargs.get("count", 1)
+            return {
+                "tasks": [{"taskArn": f"arn:aws:ecs:task:{i}"} for i in range(count)]
+            }
+
+        run_task.side_effect = side_effect
+
+        peScanController.start_fargate_tasks([{"scan": "dnstwist", "count": 25}])
+
+        self.assertEqual(run_task.call_count, 3)
+        self.assertEqual(run_task.call_args_list[0].kwargs["count"], 10)
+        self.assertEqual(run_task.call_args_list[1].kwargs["count"], 10)
+        self.assertEqual(run_task.call_args_list[2].kwargs["count"], 5)
+
+    @patch.dict(
+        os.environ,
+        {
+            "PE_FARGATE_CLUSTER_NAME": "test-cluster",
+            "PE_FARGATE_TASK_DEFINITION_NAME": "test-task",
+            "FARGATE_SG_ID": "sg-test",
+            "FARGATE_SUBNET_ID": "subnet-test",
+        },
+    )
+    @patch.object(peScanController, "queue_url_for_scan", return_value="test-queue")
+    @patch.object(peScanController.boto3, "client")
+    def test_partial_failure_includes_started_arns(self, mock_client, _mock_queue_url):
+        """When a later batch fails, the error should include ARNs from earlier batches."""
+        run_task = mock_client.return_value.run_task
+
+        call_count = [0]
+
+        def side_effect(*args, **kwargs):
+            call_count[0] += 1
+            count = kwargs.get("count", 1)
+            if call_count[0] == 1:
+                return {
+                    "tasks": [
+                        {"taskArn": f"arn:aws:ecs:task:batch1-{i}"}
+                        for i in range(count)
+                    ]
+                }
+            return {
+                "failures": [{"arn": "test", "reason": "RESOURCE:CE:CAPACITY"}],
+            }
+
+        run_task.side_effect = side_effect
+
+        with self.assertRaises(RuntimeError) as ctx:
+            peScanController.start_fargate_tasks([{"scan": "dnstwist", "count": 12}])
+
+        error_msg = str(ctx.exception)
+        self.assertIn("arn:aws:ecs:task:batch1-0", error_msg)
+        self.assertIn("arn:aws:ecs:task:batch1-9", error_msg)
+
+    @patch.dict(
+        os.environ,
+        {
+            "PE_FARGATE_CLUSTER_NAME": "test-cluster",
+            "PE_FARGATE_TASK_DEFINITION_NAME": "test-task",
+            "FARGATE_SG_ID": "sg-test",
+            "FARGATE_SUBNET_ID": "subnet-test",
+        },
+    )
+    @patch.object(peScanController, "queue_url_for_scan", return_value="test-queue")
+    @patch.object(peScanController.boto3, "client")
+    @patch("time.sleep")
+    def test_throttling_retry_with_backoff(
+        self, mock_sleep, mock_client, _mock_queue_url
+    ):
+        """Transient throttling errors should be retried with exponential backoff."""
+        run_task = mock_client.return_value.run_task
+
+        throttle_error = ClientError(
+            {"Error": {"Code": "Throttling", "Message": "Rate exceeded"}},
+            "RunTask",
+        )
+
+        call_count = [0]
+
+        def side_effect(*args, **kwargs):
+            call_count[0] += 1
+            if call_count[0] <= 2:
+                raise throttle_error
+            return {
+                "tasks": [
+                    {"taskArn": f"arn:aws:ecs:task:{i}"}
+                    for i in range(kwargs.get("count", 1))
+                ]
+            }
+
+        run_task.side_effect = side_effect
+
+        peScanController.start_fargate_tasks([{"scan": "dnstwist", "count": 1}])
+
+        self.assertEqual(run_task.call_count, 3)
+        # Verify exponential backoff: 2s, 4s
+        self.assertEqual(mock_sleep.call_args_list[0].args[0], 2)
+        self.assertEqual(mock_sleep.call_args_list[1].args[0], 4)
+
+    @patch.dict(
+        os.environ,
+        {
+            "PE_FARGATE_CLUSTER_NAME": "test-cluster",
+            "PE_FARGATE_TASK_DEFINITION_NAME": "test-task",
+            "FARGATE_SG_ID": "sg-test",
+            "FARGATE_SUBNET_ID": "subnet-test",
+        },
+    )
+    @patch.object(peScanController, "queue_url_for_scan", return_value="test-queue")
+    @patch.object(peScanController.boto3, "client")
+    def test_non_retryable_error_fails_immediately(self, mock_client, _mock_queue_url):
+        """Non-retryable errors should not be retried."""
+        run_task = mock_client.return_value.run_task
+
+        non_retryable_error = ClientError(
+            {"Error": {"Code": "InvalidParameterException", "Message": "Bad param"}},
+            "RunTask",
+        )
+        run_task.side_effect = non_retryable_error
+
+        with self.assertRaises(RuntimeError) as ctx:
+            peScanController.start_fargate_tasks([{"scan": "dnstwist", "count": 1}])
+
+        # Should fail on first attempt, no retries
+        self.assertEqual(run_task.call_count, 1)
+        self.assertIn("InvalidParameterException", str(ctx.exception))
+
+    @patch.dict(
+        os.environ,
+        {
+            "PE_FARGATE_CLUSTER_NAME": "test-cluster",
+            "PE_FARGATE_TASK_DEFINITION_NAME": "test-task",
+            "FARGATE_SG_ID": "sg-test",
+            "FARGATE_SUBNET_ID": "subnet-test",
+        },
+    )
+    @patch.object(peScanController, "queue_url_for_scan", return_value="test-queue")
+    @patch.object(peScanController.boto3, "client")
+    def test_ecs_returns_fewer_tasks_than_requested_logs_warning(
+        self, mock_client, _mock_queue_url
+    ):
+        """When ECS returns fewer tasks than requested, a warning should be logged."""
+        run_task = mock_client.return_value.run_task
+        run_task.return_value = {"tasks": [{"taskArn": "arn:aws:ecs:task:only-one"}]}
+
+        with self.assertLogs(peScanController.LOGGER, level="WARNING") as logs:
+            peScanController.start_fargate_tasks([{"scan": "dnstwist", "count": 10}])
+
+        warning_output = "\n".join(logs.output)
+        self.assertIn("returned 1 task(s)", warning_output)
+        self.assertIn("but 10 were requested", warning_output)

@@ -1,5 +1,5 @@
 import React from 'react';
-import CSSBaseline from '@mui/material/CssBaseline';
+import CssBaseline from '@mui/material/CssBaseline';
 import {
   createTheme,
   ThemeProvider,
@@ -130,6 +130,13 @@ const theme = createTheme({
     }
   },
   components: {
+    MuiCssBaseline: {
+      styleOverrides: {
+        'body > iframe': {
+          display: 'none'
+        }
+      }
+    },
     MuiButton: {
       variants: [
         {
@@ -378,7 +385,7 @@ const theme = createTheme({
       main: '#52832B'
     },
     background: {
-      default: '#FFFFFF'
+      default: '#f4f4f4'
     },
     disabled: {
       main: '#BDBDBD', // Set your desired disabled color here
@@ -505,7 +512,7 @@ export const CFThemeProvider: React.FC<CFThemeProviderProps> = ({
   return (
     <StyledEngineProvider injectFirst>
       <ThemeProvider theme={theme}>
-        <CSSBaseline />
+        <CssBaseline />
         {children}
       </ThemeProvider>
     </StyledEngineProvider>

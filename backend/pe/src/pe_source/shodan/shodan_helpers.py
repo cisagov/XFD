@@ -37,6 +37,9 @@ def run_shodan_thread(api, org_chunk, thread_name):
         # Retrieve IPs for this org
         try:
             ips = get_ips(org_uid) or []
+            LOGGER.info(
+                "{} Retrieved {} IPs for {}.".format(thread_name, len(ips), org_name)
+            )
         except Exception as e:
             LOGGER.error("{} Failed fetching IPs for {}.".format(thread_name, org_name))
             LOGGER.error("{} {} - {}".format(thread_name, e, org_name))

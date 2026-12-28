@@ -13,6 +13,7 @@ import requests
 # First-Party Libraries
 from was_reports.data.daily_report_tracker import DailyReportTrackerRow
 from was_reports.qualys.qualys_admin import WebAppIdentity, WebAppTagDetailsMissingError
+from was_reports.qualys.qualys_client import QualysInvalidCredentialsError
 from was_reports.tracker.item_builder import (
     combined_status_and_result,
     create_tracker_items,
@@ -1743,6 +1744,45 @@ class TrackerUpdateServiceTests(unittest.TestCase):
         self.assertIn("WebAppTagDetailsMissingError", logs.output[0])
         self.assertNotIn("safe diagnostic", logs.output[0])
 
+    def test_invalid_credentials_stop_refresh_after_recording_deletion_state(self):
+        """Abort on either preflight or deletion while preserving safe retry state."""
+        for operation, expected_note, recording_error in (
+            ("find_webapp_identity", QUALYS_DELETION_RETRYABLE_NOTE, None),
+            ("delete_validated_webapp", QUALYS_DELETION_FAILED_NOTE, None),
+            ("find_webapp_identity", QUALYS_DELETION_RETRYABLE_NOTE, RuntimeError()),
+        ):
+            with self.subTest(operation=operation, recording_error=recording_error):
+                connection = MagicMock()
+                cursor = connection.cursor.return_value.__enter__.return_value
+                cursor.fetchone.side_effect = [None, (17,)]
+                cursor.rowcount = 1
+                item = replace(
+                    self.removal_item(False),
+                    removed_nws="https://one.example.gov<br>https://two.example.gov",
+                )
+                with patch(
+                    "was_reports.tracker.update_service.build_tracker_row",
+                    return_value=DailyReportTrackerRow(tag="TAG"),
+                ), patch(
+                    "was_reports.tracker.update_service." + operation,
+                    side_effect=QualysInvalidCredentialsError(),
+                ) as rejected, patch(
+                    "was_reports.tracker.update_service.record_tracker_digest_failure",
+                    side_effect=recording_error,
+                ) as digest_failure, self.assertRaises(
+                    QualysInvalidCredentialsError
+                ):
+                    update_execution(
+                        Mock(), item, True, date.today(), "Analyst", connection, "run"
+                    )
+
+                rejected.assert_called_once()
+                digest_failure.assert_called_once_with(17, connection)
+                self.assertEqual(cursor.execute.call_args.args[1][0], expected_note)
+                self.assertEqual(
+                    connection.commit.call_count, 1 if recording_error else 2
+                )
+
     def test_partial_deletion_followed_by_preflight_failure_stays_manual(self) -> None:
         """Require manual reconciliation after any earlier deletion completed."""
         conn = MagicMock()
@@ -2130,6 +2170,26 @@ class TrackerUpdateServiceTests(unittest.TestCase):
                 update_tracker(Mock(), [self.removal_item(False)] * 3, False),
                 2,
             )
+
+    def test_credential_rejection_survives_failed_lock_cleanup(self) -> None:
+        """Close the session and stop the refresh if cleanup loses the connection."""
+        conn = MagicMock()
+        conn.rollback.side_effect = RuntimeError("Connection unavailable")
+        with patch(
+            "was_reports.tracker.update_service.connect", return_value=conn
+        ), patch(
+            "was_reports.tracker.update_service.active_assignees",
+            return_value=["Analyst"],
+        ), patch(
+            "was_reports.tracker.update_service.update_execution",
+            side_effect=QualysInvalidCredentialsError(),
+        ) as update, self.assertRaises(
+            QualysInvalidCredentialsError
+        ):
+            update_tracker(Mock(), [self.removal_item(False)] * 2, True)
+        update.assert_called_once()
+        conn.rollback.assert_called_once()
+        conn.close.assert_called_once()
 
     def test_session_lock_is_released_after_failure(self) -> None:
         """Release the execution session lock even when processing fails."""

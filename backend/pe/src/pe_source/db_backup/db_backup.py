@@ -38,19 +38,38 @@ def locate_executable(name):
 
 def run_dump_cmd(command, output_file, error_file, environment):
     """Run a PostgreSQL dump command without invoking a shell."""
-    with (
-        output_file.open("wb") as stdout_file,
-        error_file.open("wb") as stderr_file,
-    ):
-        # Executable is trusted, arguments passed as list, and shell set to False
-        subprocess.run(  # nosec B603
-            command,
-            shell=False,
-            check=True,
-            stdout=stdout_file,
-            stderr=stderr_file,
-            env=environment,
+    try:
+        # Attempt to run dump command
+        with (
+            output_file.open("wb") as stdout_file,
+            error_file.open("wb") as stderr_file,
+        ):
+            # Executable is trusted, arguments passed as list, and shell set to False
+            subprocess.run(  # nosec B603
+                command,
+                shell=False,
+                check=True,
+                stdout=stdout_file,
+                stderr=stderr_file,
+                env=environment,
+            )
+    except subprocess.CalledProcessError as error:
+        # If error blocks upload to s3, get error from stderr file
+        try:
+            with error_file.open("rb") as stderr_file:
+                size = stderr_file.seek(0, os.SEEK_END)
+                stderr_file.seek(max(0, size - 8192))
+                detail = stderr_file.read().decode("utf-8", errors="replace").strip()
+        except OSError as read_error:
+            detail = f"Could not read {error_file.name}: {read_error}"
+        # Write error to normal logs
+        LOGGER.error(
+            "%s exited with status %s. Stderr tail:\n%s",
+            Path(command[0]).name,
+            error.returncode,
+            detail or "(empty)",
         )
+        raise
 
 
 def create_backup_files(backup_folder):

@@ -44,6 +44,7 @@ class ReplayDataTests(unittest.TestCase):
         self.assertEqual(([], 7, [], False, [1], []), parameters)
         self.assertIn("runs.delivery_purpose = 'customer'", query)
         self.assertIn("Deactivated", query)
+        self.assertIn("REPLACEMENT_REQUESTED", query)
         self.assertIn("runs.email_status NOT IN ('held', 'sending', 'sent')", query)
         self.assertIn("candidate.tag = exact_stakeholder.tag", query)
         self.assertNotIn("configured_parent", query)
@@ -68,6 +69,7 @@ class ReplayDataTests(unittest.TestCase):
         insert = next(
             query for query in queries if "INSERT INTO was_report_runs" in query
         )
+        self.assertIn("REPLACEMENT_REQUESTED", "\n".join(queries))
         self.assertIn("'analyst'", insert)
         self.assertNotIn("source_tracker_id", insert)
         self.assertFalse(

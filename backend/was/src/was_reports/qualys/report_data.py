@@ -18,7 +18,11 @@ from lxml.builder import E  # nosec B410
 import requests
 
 # First-Party Libraries
-from was_reports.qualys.qualys_client import QualysClient, QualysRequest
+from was_reports.qualys.qualys_client import (
+    QualysClient,
+    QualysInvalidCredentialsError,
+    QualysRequest,
+)
 from was_reports.utils.env import getenv
 from was_reports.utils.operation_cancellation import (
     cancellable_sleep,
@@ -77,6 +81,14 @@ def _positive_float_setting(name: str, default: float) -> float:
     if value <= 0:
         raise ValueError("{} must be greater than zero.".format(name))
     return value
+
+
+def create_reconciliation_timeout() -> float:
+    """Return the search window shared by generation and operator reconciliation."""
+    return _positive_float_setting(
+        "WAS_QUALYS_CREATE_RECONCILE_TIMEOUT_SECONDS",
+        DEFAULT_CREATE_RECONCILE_TIMEOUT_SECONDS,
+    )
 
 
 def xml_to_string(root) -> str:
@@ -217,12 +229,23 @@ def build_tag_lookup_payload(tag_name: str) -> str:
     return xml_to_string(root)
 
 
-def parse_tag_details(response_xml: str, requested_name: str) -> QualysTagDetails:
+def parse_tag_details(
+    response_xml: str, requested_name: str, *, verify_identity: bool = False
+) -> QualysTagDetails:
     """Parse identifying fields from an exact Qualys tag lookup response."""
     root = objectify.fromstring(
         response_xml.encode(),
         parser=objectify.makeparser(resolve_entities=False, no_network=True),
     )
+    if verify_identity and (
+        root.getroottree().docinfo.doctype
+        or root.tag != "ServiceResponse"
+        or root.xpath("./responseCode/text()") != ["SUCCESS"]
+        or root.xpath("./count/text()") != ["1"]
+        or root.xpath("./hasMoreRecords/text()") not in ([], ["false"])
+        or root.xpath("./isDone/text()") not in ([], ["true"])
+    ):
+        raise LookupError("Qualys did not confirm a unique target tag.")
     if int(root.count) == 0:
         raise LookupError("No Qualys tag found with the supplied name.")
     if int(root.count) != 1 or len(root.xpath("./data/Tag")) != 1:
@@ -230,6 +253,13 @@ def parse_tag_details(response_xml: str, requested_name: str) -> QualysTagDetail
             "Qualys tag lookup is ambiguous; an exact unique tag is required."
         )
     tag = root.data.Tag
+    if verify_identity and (
+        tag.xpath("./name/text()") != [requested_name]
+        or len(tag.xpath("./id/text()")) != 1
+        or not str(tag.id).isascii()
+        or not str(tag.id).isdecimal()
+    ):
+        raise LookupError("Qualys did not confirm the original report target.")
     tag_name = str(tag.name) if tag.xpath("./name") else requested_name
     description = str(tag.description) if tag.xpath("./description") else tag_name
     return QualysTagDetails(
@@ -244,7 +274,9 @@ def parse_tag_id(response_xml: str) -> str:
     return parse_tag_details(response_xml, "").tag_id
 
 
-def get_tag_details(client: QualysClient, tag_name: str) -> QualysTagDetails:
+def get_tag_details(
+    client: QualysClient, tag_name: str, *, verify_identity: bool = False
+) -> QualysTagDetails:
     """Return the ID and display fields for one exact Qualys tag lookup."""
     response_xml = client.request(
         QualysRequest(
@@ -252,7 +284,7 @@ def get_tag_details(client: QualysClient, tag_name: str) -> QualysTagDetails:
             payload=build_tag_lookup_payload(tag_name),
         )
     )
-    return parse_tag_details(response_xml, tag_name)
+    return parse_tag_details(response_xml, tag_name, verify_identity=verify_identity)
 
 
 def get_tag_id(client: QualysClient, tag_name: str) -> str:
@@ -400,13 +432,24 @@ def parse_created_report_id(response_xml: str) -> str:
         response_xml.encode(),
         parser=objectify.makeparser(resolve_entities=False, no_network=True),
     )
-    if str(root.responseCode) != "SUCCESS":
+    response_code = root.findtext("responseCode")
+    if response_code != "SUCCESS":
         raise RuntimeError(
-            "Qualys report creation failed with response code {}.".format(
-                str(root.responseCode)
-            )
+            "Qualys report creation failed with response code {}.".format(response_code)
         )
-    return str(root.data.Report.id)
+    identifiers = root.xpath("./data/Report/id/text()")
+    if (
+        root.tag != "ServiceResponse"
+        or root.xpath("./responseCode/text()") != ["SUCCESS"]
+        or len(root.xpath("./data/Report")) != 1
+        or len(identifiers) != 1
+        or not identifiers[0].isascii()
+        or not identifiers[0].isdecimal()
+    ):
+        raise QualysReportCreationUncertainError(
+            "Qualys create did not return a single numeric report ID."
+        )
+    return str(identifiers[0])
 
 
 def build_report_search_payload(report_name: str, report_format: str) -> str:
@@ -420,7 +463,35 @@ def build_report_search_payload(report_name: str, report_format: str) -> str:
     return xml_to_string(root)
 
 
-def parse_report_search(response_xml: str) -> list[QualysReportReference]:
+def _validate_recovery_search(root, reports) -> None:
+    """Require a complete inventory before it can authorize a replacement."""
+    counts = root.xpath("./count/text()")
+    data = root.xpath("./data")
+    more = root.xpath("./hasMoreRecords")
+    done = root.xpath("./isDone")
+    if (
+        root.getroottree().docinfo.doctype
+        or root.xpath("./responseCode/text()") != ["SUCCESS"]
+        or not (more or done)
+        or (more and [field.text for field in more] != ["false"])
+        or (done and [field.text for field in done] != ["true"])
+        or len(data) > 1
+        or root.xpath("./data/*[not(self::Report or self::list)]")
+        or root.xpath("./data/list/*[not(self::Report)]")
+        or root.xpath(
+            "./data/text()[normalize-space()] | ./data/list/text()[normalize-space()]"
+        )
+        or (root.find("count") is not None and counts != [str(len(reports))])
+        or (not data and counts != ["0"])
+    ):
+        raise QualysReportCreationUncertainError(
+            "Qualys search did not establish a complete report inventory."
+        )
+
+
+def parse_report_search(
+    response_xml: str, *, require_complete: bool = False
+) -> list[QualysReportReference]:
     """Parse report references returned by the Qualys report search API."""
     root = objectify.fromstring(
         response_xml.encode(),
@@ -434,11 +505,22 @@ def parse_report_search(response_xml: str) -> list[QualysReportReference]:
         raise QualysReportCreationUncertainError("Qualys report search was truncated.")
     references: list[QualysReportReference] = []
     reports = root.xpath("./data/Report | ./data/list/Report")
+    if require_complete:
+        _validate_recovery_search(root, reports)
     for report in reports:
         report_ids = report.xpath("./id")
         names = report.xpath("./name")
         formats = report.xpath("./format")
         statuses = report.xpath("./status")
+        if require_complete and any(
+            len(fields) != 1
+            or fields[0].getchildren()
+            or not (fields[0].text or "").strip()
+            for fields in (report_ids, names, formats)
+        ):
+            raise QualysReportCreationUncertainError(
+                "Qualys search returned ambiguous report identity."
+            )
         if not report_ids or not names or not formats:
             raise QualysReportCreationUncertainError(
                 "Qualys report search returned an incomplete record."
@@ -462,6 +544,8 @@ def search_reports(
     client: QualysClient,
     report_name: str,
     report_format: str,
+    *,
+    require_complete: bool = False,
 ) -> list[QualysReportReference]:
     """Search for an exact report name and format in the caller's scope."""
     response_xml = client.request(
@@ -471,11 +555,17 @@ def search_reports(
             http_method="POST",
         )
     )
-    return [
+    reports = parse_report_search(response_xml, require_complete=require_complete)
+    matches = [
         report
-        for report in parse_report_search(response_xml)
+        for report in reports
         if report.name == report_name and report.report_format == report_format
     ]
+    if require_complete and len(matches) != len(reports):
+        raise QualysReportCreationUncertainError(
+            "Qualys returned records outside the requested name and format."
+        )
+    return matches
 
 
 def reconcile_created_report(
@@ -489,10 +579,7 @@ def reconcile_created_report(
     monotonic_function: Callable[[], float] = time.monotonic,
 ) -> str:
     """Find one report created despite an uncertain create response."""
-    resolved_timeout = timeout_seconds or _positive_float_setting(
-        "WAS_QUALYS_CREATE_RECONCILE_TIMEOUT_SECONDS",
-        DEFAULT_CREATE_RECONCILE_TIMEOUT_SECONDS,
-    )
+    resolved_timeout = timeout_seconds or create_reconciliation_timeout()
     resolved_poll = poll_seconds or _positive_float_setting(
         "WAS_QUALYS_CREATE_RECONCILE_POLL_SECONDS",
         DEFAULT_CREATE_RECONCILE_POLL_SECONDS,
@@ -500,7 +587,10 @@ def reconcile_created_report(
     deadline = monotonic_function() + resolved_timeout
     while True:
         raise_if_operation_cancelled()
-        matching_reports = search_reports(client, report_name, report_format)
+        try:
+            matching_reports = search_reports(client, report_name, report_format)
+        except QualysInvalidCredentialsError as error:
+            raise QualysInvalidCredentialsError(creation_uncertain=True) from error
         if len(matching_reports) == 1:
             report_id = matching_reports[0].report_id
             LOGGER.info(

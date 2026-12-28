@@ -11,6 +11,7 @@ from tempfile import gettempdir
 from typing import List, Optional
 
 # Third-Party Libraries
+from was_reports.qualys.qualys_client import qualys_command
 from was_reports.utils.env import getenv
 from was_reports.utils.logging_config import configure_logging
 
@@ -328,5 +329,8 @@ def main(
     return 0
 
 
+# Batch generation calls main directly so the original failure reaches the run record.
+cli = qualys_command(main)
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli())
