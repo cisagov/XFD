@@ -51,11 +51,11 @@ from ad_hoc_mailer.ad_hoc_message import AdHocMessage
 import boto3
 from botocore.exceptions import ClientError
 import docopt
-from pe_mailer.db import connect, get_org_contacts
+from pe_mailer.db_query_mailer import get_org_contacts
 from pe_mailer.email_reports import UnableToSendError, send_message
 from pe_mailer.stats_message import StatsMessage
 import pe_reports
-from pe_source.data.db_query_source import get_orgs
+from pe_source.data.db_query_source import connect, get_orgs
 from schema import And, Schema, SchemaError, Use
 
 LOGGER = logging.getLogger(__name__)
@@ -177,7 +177,7 @@ def send_ad_hoc_emails(
             if to is not None:
                 to_emails = to
             elif conn is not None:
-                contact_dict = get_org_contacts(conn, cyhy_id)
+                contact_dict = get_org_contacts(cyhy_id)
                 to_emails = contact_dict["DISTRO"] or contact_dict["TECHNICAL"]
             else:
                 to_emails = []
