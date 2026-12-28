@@ -89,8 +89,7 @@ RETRYABLE_ECS_ERROR_CODES = frozenset(
 SCAN_CATALOG = {
     "db_backup": {"scan": "db_backup", "count": 1, "max_workers": 1},
     "dnsmonitor": {"scan": "dnsmonitor", "count": 1, "max_workers": 1},
-    "dnstwist": {"scan": "dnstwist", "count": 10, "max_workers": 10},
-    # Default high so unspecified COUNT uses all valid Flare keys (clamped later).
+    "dnstwist": {"scan": "dnstwist", "count": 10, "max_workers": 50},
     "flare_creds": {"scan": "flare_creds", "count": 2, "max_workers": 4},
     "flare_events": {"scan": "flare_events", "count": 4, "max_workers": 4},
     "flare_ident_prune": {"scan": "flare_ident_prune", "count": 1, "max_workers": 1},
@@ -100,7 +99,7 @@ SCAN_CATALOG = {
         "max_workers": 1,
     },
     "intelx": {"scan": "intelx", "count": 2, "max_workers": 2},
-    "shodan": {"scan": "shodan", "count": 1, "apiKeys": "", "max_workers": 1},
+    "shodan": {"scan": "shodan", "count": 1, "apiKeys": "", "max_workers": 4},
     "shodan_top_cves": {
         "scan": "shodan_top_cves",
         "count": 1,
@@ -759,36 +758,32 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
         scan_names = [scan["scan"] for scan in scan_list]
         if len(scan_names) != len(set(scan_names)):
             raise ValueError("Each scan type may appear only once per request")
-        # Get scans with max_worker caps
-        capped_scans = [
-            scan
-            for scan in scan_list
-            if "max_workers" in SCAN_CATALOG.get(scan["scan"], {})
-        ]
-        # If there are capped scans
-        if capped_scans:
-            # Get the number of active workers for each scan type
-            active_counts = get_active_worker_counts()
-            # For each capped scan, check if the number of active workers exceeds the cap
-            for scan in capped_scans:
-                scan_name = scan["scan"]
-                cap = cast(int, SCAN_CATALOG[scan_name]["max_workers"])
-                active = active_counts.get(scan_name, 0)
-                available = cap - active
-                # If no available worker slots, return 409
-                if available <= 0:
-                    return {
-                        "statusCode": 409,
-                        "body": json.dumps(
-                            {
-                                "error": (
-                                    f"There are already {active} {scan_name} workers active (limit: {cap}). Wait for a worker to finish or manually stop some before retrying."
-                                )
-                            }
-                        ),
-                    }
-                # Clamp the requested worker count to the available slots
-                scan["count"] = min(int(scan["count"]), available)
+        # Ensure no unknown scan types are requested
+        for scan_name in scan_names:
+            if scan_name not in SCAN_CATALOG:
+                raise ValueError(f"Unknown scan: {scan_name}")
+        # Get the number of active workers for each scan type
+        active_counts = get_active_worker_counts()
+        # For each capped scan, check if the number of active workers exceeds the cap
+        for scan in scan_list:
+            scan_name = scan["scan"]
+            cap = cast(int, SCAN_CATALOG[scan_name]["max_workers"])
+            active = active_counts.get(scan_name, 0)
+            available = cap - active
+            # If no available worker slots, return 409
+            if available <= 0:
+                return {
+                    "statusCode": 409,
+                    "body": json.dumps(
+                        {
+                            "error": (
+                                f"There are already {active} {scan_name} workers active (limit: {cap}). Wait for a worker to finish or manually stop some before retrying."
+                            )
+                        }
+                    ),
+                }
+            # Clamp the requested worker count to the available slots
+            scan["count"] = min(int(scan["count"]), available)
     # Resolve orgs
     org_list = resolve_orgs(orgs) if orgs else []
     # Plan worker API keys
