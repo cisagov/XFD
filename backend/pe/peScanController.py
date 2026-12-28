@@ -676,14 +676,18 @@ def start_workers(
     return start_fargate_tasks(scan_list, worker_keys_by_scan)
 
 
-def get_active_worker_counts() -> dict[str, int]:
-    """Get count of active/starting Fargate workers for each scan type."""
+def get_active_worker_state() -> tuple[dict[str, int], dict[str, set[str]]]:
+    """Get count of active/starting Fargate workers for each scan type, plus keys in use."""
     # Fargate info
     ecs = boto3.client("ecs")
     cluster = os.environ["PE_FARGATE_CLUSTER_NAME"]
     task_definition = os.environ["PE_FARGATE_TASK_DEFINITION_NAME"]
     family = task_definition.rsplit("/", 1)[-1].split(":", 1)[0]
     counts: dict[str, int] = {}
+    keys_in_use: dict[str, set[str]] = {}
+    key_bindings = {
+        (config["keys_env"], config["worker_env"]) for config in KEYED_SCANS.values()
+    }
     # Iterate over RUNNING tasks in the cluster
     for page in ecs.get_paginator("list_tasks").paginate(
         cluster=cluster,
@@ -710,20 +714,22 @@ def get_active_worker_counts() -> dict[str, int]:
                 # Skip non-main containers
                 if override.get("name") != "main":
                     continue
-                # Extract scan name from environment variables
-                scan_name = next(
-                    (
-                        item["value"]
-                        for item in override.get("environment", [])
-                        if item["name"] == "SERVICE_TYPE"
-                    ),
-                    None,
-                )
+                # Extract environment variables for this container
+                env = {
+                    item["name"]: item["value"]
+                    for item in override.get("environment", [])
+                }
+                scan_name = env.get("SERVICE_TYPE")
                 # If scan name found, increment count for this scan type
                 if scan_name:
                     counts[scan_name] = counts.get(scan_name, 0) + 1
+                # Get keys in use
+                for pool, worker_env in key_bindings:
+                    key = env.get(worker_env, "").strip()
+                    if key:
+                        keys_in_use.setdefault(pool, set()).add(key)
     # Return number of active Fargate workers for each scan type
-    return counts
+    return counts, keys_in_use
 
 
 def run(event: Dict[str, Any]) -> Dict[str, Any]:
@@ -753,6 +759,7 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
     # Resolve scans
     scan_list = resolve_scans(scans, task_count=task_count)
     worker_status: dict[str, dict[str, int]] = {}
+    keys_in_use: dict[str, set[str]] | None = None
     # Check if there are already active workers for scans and enforce limits
     if not local and not queue_only:
         # Get scans requested
@@ -764,7 +771,7 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
             if scan_name not in SCAN_CATALOG:
                 raise ValueError(f"Unknown scan: {scan_name}")
         # Get the number of active workers for each scan type
-        active_counts = get_active_worker_counts()
+        active_counts, keys_in_use = get_active_worker_state()
         # Iterate over each requested scan
         blocked_error = None
         for scan in scan_list:
@@ -797,8 +804,10 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
     org_list = resolve_orgs(orgs) if orgs else []
     # Plan worker API keys
     worker_keys_by_scan: Dict[str, List[str]] | None = None
-    if not queue_only and not tasks_only:
-        worker_keys_by_scan = plan_worker_keys_for_scans(scan_list)
+    if not queue_only and (not tasks_only or keys_in_use is not None):
+        worker_keys_by_scan = plan_worker_keys_for_scans(
+            scan_list, keys_in_use=keys_in_use
+        )
     # Queue messages for each scan and org combination
     queued = {}
     if not tasks_only:
