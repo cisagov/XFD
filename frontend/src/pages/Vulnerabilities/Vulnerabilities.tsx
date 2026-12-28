@@ -358,6 +358,7 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
                 : 'No',
           domain: vuln.domain?.name,
           domainId: vuln.domain?.id,
+          port: vuln.port,
           product: product,
           created_at: daysOpen,
           state: stateDisplay
@@ -521,6 +522,20 @@ export const Vulnerabilities: React.FC<VulnerabilitiesProps> = ({
               aria-label={`Product ${cellValues.row.product}`}
             >
               {cellValues.row.product}
+            </Box>
+          );
+        }
+      },
+      {
+        field: 'port',
+        headerName: 'Port',
+        minWidth: 50,
+        flex: 1,
+        filterOperators: stringFilterOperators,
+        renderCell: (cellValues: GridRenderCellParams<VulnerabilityRow>) => {
+          return (
+            <Box component="span" aria-label={`Port ${cellValues.row.port}`}>
+              {cellValues.row.port}
             </Box>
           );
         }

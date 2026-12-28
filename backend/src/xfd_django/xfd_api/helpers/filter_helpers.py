@@ -250,6 +250,12 @@ def apply_vuln_filters(
             | Q(service_string__icontains=vulnerability_filters.port_or_service)
         )
 
+    if vulnerability_filters.port and vulnerability_filters.port.lower() != "any":
+        q &= Q(
+            Q(port__icontains=vulnerability_filters.port)
+            | Q(service_string__icontains=vulnerability_filters.port)
+        )
+
     filtered = vulnerabilities.filter(q)
 
     return filtered.none() if not filtered.exists() else filtered
