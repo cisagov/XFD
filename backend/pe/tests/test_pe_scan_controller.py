@@ -1,5 +1,6 @@
 """Tests for peScanController scan/org resolution."""
 # Standard Python Libraries
+import json
 import os
 import unittest
 from unittest.mock import MagicMock, mock_open, patch
@@ -66,7 +67,8 @@ class ResolveScansTests(unittest.TestCase):
         """Use the catalog default worker count when taskCount is omitted."""
         scans = resolve_scans(["dnstwist"])
         self.assertEqual(scans[0]["scan"], "dnstwist")
-        self.assertEqual(scans[0]["count"], 142)
+        self.assertEqual(scans[0]["count"], 10)
+        self.assertEqual(scans[0]["max_workers"], 50)
 
     def test_task_count_overrides_catalog(self):
         """The taskCount parameter should override the catalog default."""
@@ -251,6 +253,195 @@ class FetchOrgsFromDbTests(unittest.TestCase):
         self.assertEqual(names, ["NSF", "DHS"])
         cursor.execute.assert_called_once()
         self.assertIn("report_on = true", cursor.execute.call_args[0][0])
+
+
+@patch.dict(os.environ, {"IS_LOCAL": ""})
+class WorkerStatusTests(unittest.TestCase):
+    """Verify worker caps, launch status, and key planning."""
+
+    def setUp(self):
+        """Mock the ECS lookup, key planner, queue, and launcher."""
+        for name, result in (
+            ("get_active_worker_state", ({}, {})),
+            ("plan_worker_keys_for_scans", {}),
+            ("queue_messages", {}),
+            ("start_workers", {}),
+        ):
+            patcher = patch.object(peScanController, name, return_value=result)
+            setattr(self, name, patcher.start())
+            self.addCleanup(patcher.stop)
+
+    def test_top_up_reports_actual_workers_started(self):
+        """Report the original request and the actual launch count."""
+        occupied = {"PE_SHODAN_API_KEYS": {"k1", "k2"}}
+        self.get_active_worker_state.return_value = ({"shodan": 2}, occupied)
+        self.plan_worker_keys_for_scans.return_value = {"shodan": ["k3"]}
+        self.start_workers.return_value = {"shodan": 1}
+
+        response = run({"scans": ["shodan"], "orgs": ["DHS"], "taskCount": 4})
+
+        self.assertEqual(response["statusCode"], 200)
+        self.assertEqual(
+            json.loads(response["body"])["worker_status"]["shodan"],
+            {"requested": 4, "already_active": 2, "max_workers": 4, "started": 1},
+        )
+        scans, local, planned = self.start_workers.call_args.args
+        self.assertEqual(scans[0]["count"], 2)
+        self.assertFalse(local)
+        self.assertEqual(planned, {"shodan": ["k3"]})
+        self.plan_worker_keys_for_scans.assert_called_once_with(
+            scans, keys_in_use=occupied
+        )
+
+    def test_full_scan_blocks_entire_request_before_queueing(self):
+        """Return status for every scan and start none if any scan is full."""
+        self.get_active_worker_state.return_value = ({"shodan": 4}, {})
+
+        response = run(
+            {"scans": ["shodan", "dnstwist"], "orgs": ["DHS"], "taskCount": 4}
+        )
+
+        self.assertEqual(response["statusCode"], 409)
+        status = json.loads(response["body"])["worker_status"]
+        self.assertEqual(
+            status["shodan"],
+            {"requested": 4, "already_active": 4, "max_workers": 4, "started": 0},
+        )
+        self.assertEqual(status["dnstwist"]["started"], 0)
+        self.plan_worker_keys_for_scans.assert_not_called()
+        self.queue_messages.assert_not_called()
+        self.start_workers.assert_not_called()
+
+    def test_tasks_only_plans_unused_keys_without_queueing(self):
+        """Apply key exclusions when adding workers to an existing queue."""
+        occupied = {"FLARE_API_KEYS": {"k1", "k2"}}
+        self.get_active_worker_state.return_value = (
+            {"flare_events": 2},
+            occupied,
+        )
+        self.plan_worker_keys_for_scans.return_value = {"flare_events": ["k3", "k4"]}
+        self.start_workers.return_value = {"flare_events": 2}
+
+        response = run({"scans": ["flare_events"], "taskCount": 4, "tasksOnly": True})
+
+        self.assertEqual(response["statusCode"], 200)
+        scans, _, planned = self.start_workers.call_args.args
+        self.assertEqual(scans[0]["count"], 2)
+        self.assertEqual(planned, {"flare_events": ["k3", "k4"]})
+        self.plan_worker_keys_for_scans.assert_called_once_with(
+            scans, keys_in_use=occupied
+        )
+        self.queue_messages.assert_not_called()
+
+    def test_invalid_launch_requests_skip_ecs_and_queue(self):
+        """Reject unknown inline scans and duplicate scan entries."""
+        for scans in (
+            [{"scan": "not-a-scan", "count": 1}],
+            ["shodan", {"scan": "shodan", "count": 1}],
+        ):
+            with self.subTest(scans=scans):
+                response = peScanController.handler(
+                    {"scans": scans, "orgs": ["DHS"]}, None
+                )
+                self.assertEqual(response["statusCode"], 400)
+
+        self.get_active_worker_state.assert_not_called()
+        self.queue_messages.assert_not_called()
+        self.start_workers.assert_not_called()
+
+    def test_local_and_queue_only_omit_worker_status(self):
+        """Skip the ECS lookup when the request cannot launch Fargate workers."""
+        for flags in ({"local": True}, {"queueOnly": True}):
+            with self.subTest(flags=flags):
+                response = run({"scans": ["dnstwist"], "orgs": ["DHS"], **flags})
+                self.assertEqual(response["statusCode"], 200)
+                self.assertNotIn("worker_status", json.loads(response["body"]))
+
+        self.get_active_worker_state.assert_not_called()
+
+
+@patch.dict(
+    os.environ,
+    {
+        "PE_FARGATE_CLUSTER_NAME": "test-cluster",
+        "PE_FARGATE_TASK_DEFINITION_NAME": "test-worker:7",
+    },
+)
+class ActiveWorkerStateTests(unittest.TestCase):
+    """Verify ECS worker counts and occupied key pools."""
+
+    @staticmethod
+    def _task(status, **env):
+        """Build a task with environment overrides for its main container."""
+        return {
+            "lastStatus": status,
+            "overrides": {
+                "containerOverrides": [
+                    {
+                        "name": "main",
+                        "environment": [
+                            {"name": name, "value": value}
+                            for name, value in env.items()
+                        ],
+                    }
+                ]
+            },
+        }
+
+    @patch.object(peScanController.boto3, "client")
+    def test_collects_active_workers_and_shared_keys(self, mock_client):
+        """Include pending workers and ignore stopped workers across pages."""
+        ecs = mock_client.return_value
+        paginator = ecs.get_paginator.return_value
+        paginator.paginate.return_value = [
+            {"taskArns": ["task-1", "task-2"]},
+            {"taskArns": ["task-3", "task-4"]},
+        ]
+        ecs.describe_tasks.side_effect = [
+            {
+                "tasks": [
+                    self._task(
+                        "RUNNING", SERVICE_TYPE="flare_events", FLARE_API_KEY="k1"
+                    ),
+                    self._task(
+                        "PENDING", SERVICE_TYPE="flare_creds", FLARE_API_KEY="k2"
+                    ),
+                ]
+            },
+            {
+                "tasks": [
+                    self._task(
+                        "STOPPED", SERVICE_TYPE="flare_events", FLARE_API_KEY="k3"
+                    ),
+                    self._task("RUNNING", PE_SHODAN_API_KEY="k4"),
+                ]
+            },
+        ]
+
+        counts, keys = peScanController.get_active_worker_state()
+
+        self.assertEqual(counts, {"flare_events": 1, "flare_creds": 1})
+        self.assertEqual(
+            keys, {"FLARE_API_KEYS": {"k1", "k2"}, "PE_SHODAN_API_KEYS": {"k4"}}
+        )
+        paginator.paginate.assert_called_once_with(
+            cluster="test-cluster",
+            family="test-worker",
+            launchType="FARGATE",
+            desiredStatus="RUNNING",
+        )
+
+    @patch.object(peScanController.boto3, "client")
+    def test_describe_failure_aborts_worker_lookup(self, mock_client):
+        """Fail when ECS cannot verify the active worker state."""
+        ecs = mock_client.return_value
+        ecs.get_paginator.return_value.paginate.return_value = [
+            {"taskArns": ["task-1"]}
+        ]
+        ecs.describe_tasks.return_value = {"failures": [{"reason": "MISSING"}]}
+
+        with self.assertRaisesRegex(RuntimeError, "Unable to verify active"):
+            peScanController.get_active_worker_state()
 
 
 if __name__ == "__main__":
