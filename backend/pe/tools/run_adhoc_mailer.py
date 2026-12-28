@@ -273,12 +273,29 @@ def main() -> int:
 
     # Third-Party Libraries
     import boto3  # pylint: disable=import-outside-toplevel
+    from botocore.exceptions import (  # pylint: disable=import-outside-toplevel
+        ClientError,
+    )
 
     s3 = boto3.client("s3")
     lambda_client = boto3.client("lambda")
 
-    # Refuse to overwrite attachments already uploaded for this job — a
-    # collision most likely means --job-id was reused by mistake.
+    # Refuse to reuse a job ID that already has a manifest in S3 — the manifest
+    # is always uploaded, so its presence means this job ID was used before.
+    manifest_key = f"ad-hoc-mailer/{job_id}/manifest.json"
+    try:
+        s3.head_object(Bucket=bucket, Key=manifest_key)
+        sys.stderr.write(
+            f"ERROR: Job ID '{job_id}' already exists in S3 "
+            f"(s3://{bucket}/{manifest_key}).\n"
+            "Use a different --job-id or remove the existing job from S3 first.\n"
+        )
+        return 1
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "404":
+            raise
+
+    # Refuse to overwrite attachments already uploaded for this job.
     if attach_paths:
         duplicates = _check_duplicate_attachments(s3, bucket, job_id, attach_paths)
         if duplicates:
