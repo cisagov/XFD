@@ -758,6 +758,11 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
         }
     # Resolve scans
     scan_list = resolve_scans(scans, task_count=task_count)
+    # Check for valid count input for each scan
+    if not queue_only:
+        for scan in scan_list:
+            if int(scan["count"]) < 1:
+                raise ValueError(f"Worker count for {scan['scan']} must be at least 1")
     worker_status: dict[str, dict[str, int]] = {}
     keys_in_use: dict[str, set[str]] | None = None
     # Check if there are already active workers for scans and enforce limits

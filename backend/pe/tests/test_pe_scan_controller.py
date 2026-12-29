@@ -359,6 +359,27 @@ class WorkerStatusTests(unittest.TestCase):
 
         self.get_active_worker_state.assert_not_called()
 
+    def test_nonpositive_worker_counts_are_rejected_before_side_effects(self):
+        """Reject zero and negative counts from either launch input."""
+        for count in (-1, 0):
+            for payload in (
+                {"scans": ["flare_ident_prune"], "taskCount": count},
+                {"scans": [{"scan": "flare_ident_prune", "count": count}]},
+            ):
+                with self.subTest(count=count, payload=payload):
+                    response = peScanController.handler(
+                        {**payload, "orgs": ["DHS"]}, None
+                    )
+                    self.assertEqual(response["statusCode"], 400)
+                    self.assertEqual(
+                        json.loads(response["body"])["error"],
+                        "Worker count for flare_ident_prune must be at least 1",
+                    )
+        self.get_active_worker_state.assert_not_called()
+        self.plan_worker_keys_for_scans.assert_not_called()
+        self.queue_messages.assert_not_called()
+        self.start_workers.assert_not_called()
+
 
 @patch.dict(
     os.environ,
