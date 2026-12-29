@@ -58,7 +58,9 @@ def render_toc_page(
         fontSize=32,  # Larger than FONT_SIZE_HUGE (25)
         textColor=gen.TABLE_TEXT,
         alignment=0,  # Left alignment
-        spaceAfter=24,
+        spaceAfter=6,  # Minimal spacing
+        spaceBefore=0,  # No space before
+        leading=32,  # Match font size to minimize line spacing
     )
 
     # Style for TOC entries (using table for alignment with page numbers)
@@ -80,12 +82,12 @@ def render_toc_page(
         spaceAfter=0,
     )
 
-    # Add TOC title (no extra spacing - frame margin handles layout)
+    # Add TOC title
     toc_title = Paragraph("Table of Contents", toc_title_style)
     story.append(toc_title)
 
-    # Add spacing after title
-    story.append(Spacer(1, 0.3 * inch))
+    # Add spacing after title (minimal)
+    story.append(Spacer(1, 0.08 * inch))
 
     # Note: Static page numbers below are based on standard report layout
     # (Cover=1, TOC=2, then content sections). These may shift if content grows.

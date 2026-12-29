@@ -178,11 +178,9 @@ class WasDocTemplate(BaseDocTemplate):
 
         self.addPageTemplates(
             [
-                PageTemplate(id="CoverPage", frames=cover_frame, onPage=_on_cover_page),
                 PageTemplate(id="TOCPage", frames=toc_frame, onPage=_on_toc_page),
-                PageTemplate(
-                    id="ContentPage", frames=content_frame, onPage=_on_content_page
-                ),
+                PageTemplate(id="ContentPage", frames=content_frame, onPage=_on_content_page),
+                PageTemplate(id="CoverPage", frames=cover_frame, onPage=_on_cover_page),
             ]
         )
 
