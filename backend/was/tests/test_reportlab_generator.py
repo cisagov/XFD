@@ -156,7 +156,9 @@ class TestWasDocTemplate:
             doc = gen.WasDocTemplate(tmp_path, asset_dir)
 
             template_ids = [pt.id for pt in doc.pageTemplates]
-            expected_ids = ["CoverPage", "TOCPage", "ContentPage"]
+            # Note: Templates ordered as [TOCPage, ContentPage, CoverPage] to fix TOC layout
+            # The first template in addPageTemplates() is used for initial rendering
+            expected_ids = ["TOCPage", "ContentPage", "CoverPage"]
             assert template_ids == expected_ids
         finally:
             Path(tmp_path).unlink(missing_ok=True)
@@ -172,17 +174,19 @@ class TestWasDocTemplate:
             gen.register_fonts(asset_dir)
             doc = gen.WasDocTemplate(tmp_path, asset_dir)
 
-            # CoverPage frame should have id "cover"
-            cover_template = doc.pageTemplates[0]
-            assert cover_template.frames[0].id == "cover"
-
-            # TOCPage frame should have id "toc"
-            toc_template = doc.pageTemplates[1]
+            # Templates are ordered as [TOCPage, ContentPage, CoverPage]
+            # This ordering is critical: the first template determines initial content frame
+            # TOCPage should have id "toc"
+            toc_template = doc.pageTemplates[0]
             assert toc_template.frames[0].id == "toc"
 
             # ContentPage frame should have id "content"
-            content_template = doc.pageTemplates[2]
+            content_template = doc.pageTemplates[1]
             assert content_template.frames[0].id == "content"
+
+            # CoverPage frame should have id "cover"
+            cover_template = doc.pageTemplates[2]
+            assert cover_template.frames[0].id == "cover"
         finally:
             Path(tmp_path).unlink(missing_ok=True)
 

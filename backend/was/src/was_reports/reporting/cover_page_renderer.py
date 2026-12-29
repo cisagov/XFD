@@ -18,8 +18,10 @@ from was_reports.reporting import report_styles as styles
 logger = logging.getLogger(__name__)
 
 # Positioning constants
-ORG_NAME_X = 0.75 * inch
-ORG_NAME_Y = 11 * inch - 18 * 28.346
+# Overlay text positioned below the embedded title with proper spacing
+# offset right from title start for optimal alignment
+ORG_NAME_X = 1.0 * inch   # Right offset from title start
+ORG_NAME_Y = 3.8 * inch   # Below title with clear separation
 REPORT_DATE_Y = ORG_NAME_Y - 30
 PAGE_NUMBER_X = 8.5 * inch - styles.MARGIN_RIGHT_IN * inch
 PAGE_NUMBER_Y = 0.5 * inch
