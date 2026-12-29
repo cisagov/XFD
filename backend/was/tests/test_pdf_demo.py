@@ -263,7 +263,7 @@ def test_generate_sample_pdf():
             + breakdown.level4_count
             + breakdown.level5_count
         )
-        owasp_counts[breakdown.code] = total
+        owasp_counts[breakdown.name] = total
 
     owasp_chart_path = chart_renderer.render_owasp_graph(
         owasp_counts, Path("/tmp/was_owasp_demo.png")
