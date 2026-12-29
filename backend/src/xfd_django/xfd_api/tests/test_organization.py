@@ -1297,6 +1297,37 @@ def test_get_organizations_by_state_as_regional_admin():
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
+def test_get_organizations_by_state_as_global_view():
+    """Test that a global view user can retrieve organizations by state."""
+    user = User.objects.create(
+        first_name="Test",
+        last_name="Viewer",
+        email="{}@example.com".format(secrets.token_hex(4)),
+        user_type=UserType.GLOBAL_VIEW,
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+    )
+
+    organization = Organization.objects.create(
+        name="test-{}".format(secrets.token_hex(4)),
+        root_domains=["test-" + secrets.token_hex(4)],
+        ip_blocks=[],
+        is_passive=False,
+        state="CA",
+    )
+
+    response = client.get(
+        "/organizations/state/CA",
+        headers={"Authorization": "Bearer {}".format(create_jwt_token(user))},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["id"] == str(organization.id)
+    assert response.json()[0]["state"] == "CA"
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "mini_data_lake"])
 def test_get_organizations_by_state_as_standard_user_fails():
     """Test that a standard user cannot retrieve organizations by state."""
     user = User.objects.create(
