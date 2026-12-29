@@ -282,6 +282,24 @@ class UnusedWorkerKeysTests(unittest.TestCase):
         )
         self.assertEqual(occupied, {"FLARE_API_KEYS": {"k1"}})
 
+    @patch.dict(os.environ, {"FLARE_API_KEYS": "k1,k2,k3,k4"})
+    def test_shared_pool_exhaustion_rejects_multi_scan_plan(self):
+        """Reject the plan when the first scan's allocation exhaust the API key pool."""
+        validate = Mock(return_value=["k1", "k2", "k3", "k4"])
+        second_validate = Mock()
+        scans = [
+            {"scan": "flare_events", "count": 4},
+            {"scan": "flare_creds", "count": 1},
+        ]
+        with (
+            patch.dict(KEYED_SCANS["flare_events"], {"validate": validate}),
+            patch.dict(KEYED_SCANS["flare_creds"], {"validate": second_validate}),
+        ):
+            with self.assertRaisesRegex(ValueError, "No unused API keys.*flare_creds"):
+                plan_worker_keys_for_scans(scans, keys_in_use={})
+        validate.assert_called_once_with(["k1", "k2", "k3", "k4"], max_valid=4)
+        second_validate.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
