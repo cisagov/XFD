@@ -8,6 +8,7 @@ from reportlab.platypus import Image, Paragraph, Spacer, Table, TableStyle
 from was_reports.reporting import report_styles as styles
 from was_reports.reporting import reportlab_generator as gen
 from was_reports.reporting.report_model import WasReportModel
+from was_reports.resources.icon_loader import get_icon_image
 
 
 def render_reportcard_section(
@@ -218,7 +219,14 @@ def _create_report_card_layout(story, card_data, asset_directory=None) -> None:
 
 
 def _create_left_panel(card_data, label_style, value_style):
-    """Create left panel with WAS REPORT CARD and 3 metrics.
+    """Create left panel with WAS REPORT CARD and 3 metrics with icons.
+
+    Displays three metrics with Material Design Icons:
+    - Globe icon: Total Webapps
+    - Assessment icon: Information Gathered
+    - Security icon: Vulnerabilities Fixed to Date
+
+    Icons: Material Design Icons by Google (Apache 2.0)
 
     Args:
         card_data: Report card data
@@ -226,7 +234,7 @@ def _create_left_panel(card_data, label_style, value_style):
         value_style: Style for values
 
     Returns:
-        Table representing left panel
+        Table representing left panel with icons and metrics
     """
     # Light blue background color for left panel
     light_blue = colors.HexColor("#B8D4E8")
@@ -241,24 +249,87 @@ def _create_left_panel(card_data, label_style, value_style):
         backColor=colors.HexColor("#1F4D7A"),
     )
 
-    # Create left panel content (reduced spacing)
+    # Load icons at 32px (0.44 inches at 72 DPI)
+    try:
+        globe_icon = get_icon_image("globe", size=48, display_width=0.4)
+        assessment_icon = get_icon_image("assessment", size=48, display_width=0.4)
+        security_icon = get_icon_image("security", size=48, display_width=0.4)
+    except Exception as e:
+        globe_icon = assessment_icon = security_icon = None
+        import logging
+        logging.warning(f"Failed to load report card icons: {e}")
+
+    # Create metrics with icons side-by-side with numbers, labels below
     left_data = [
         [Paragraph("WAS REPORT CARD", header_style)],
         [Spacer(1, 0.04 * inch)],
-        [Paragraph(f"<b>{card_data.num_apps}</b>", value_style)],
-        [Paragraph("Total Webapps", label_style)],
-        [Spacer(1, 0.04 * inch)],
-        [Paragraph(f"<b>{card_data.total_info}</b>", value_style)],
-        [Paragraph("Information Gathered", label_style)],
-        [Spacer(1, 0.04 * inch)],
-        [
-            Paragraph(
-                f"<b><font color='{_get_metric_hex(_get_fixed_color(card_data.fixed_to_date))}'>{card_data.fixed_to_date}</font></b>",
-                value_style,
-            )
-        ],
-        [Paragraph("Vulnerabilities<br/>Fixed to Date", label_style)],
     ]
+
+    # Metric 1: Total Webapps with globe icon
+    if globe_icon:
+        # Icon and number on same row, no padding between them
+        metric_table = Table(
+            [[globe_icon, Paragraph(f"<b>{card_data.num_apps}</b>", value_style)]],
+            colWidths=[0.35 * inch, 1.95 * inch],
+        )
+        metric_table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("ALIGN", (1, 0), (1, -1), "LEFT"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        left_data.append([metric_table])
+        left_data.append([Paragraph("Total Webapps", label_style)])
+    else:
+        left_data.append([Paragraph(f"<b>{card_data.num_apps}</b>", value_style)])
+        left_data.append([Paragraph("Total Webapps", label_style)])
+
+    left_data.append([Spacer(1, 0.03 * inch)])
+
+    # Metric 2: Information Gathered with assessment icon
+    if assessment_icon:
+        metric_table = Table(
+            [[assessment_icon, Paragraph(f"<b>{card_data.total_info}</b>", value_style)]],
+            colWidths=[0.35 * inch, 1.95 * inch],
+        )
+        metric_table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("ALIGN", (1, 0), (1, -1), "LEFT"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        left_data.append([metric_table])
+        left_data.append([Paragraph("Information Gathered", label_style)])
+    else:
+        left_data.append([Paragraph(f"<b>{card_data.total_info}</b>", value_style)])
+        left_data.append([Paragraph("Information Gathered", label_style)])
+
+    left_data.append([Spacer(1, 0.03 * inch)])
+
+    # Metric 3: Vulnerabilities Fixed to Date with security icon
+    fixed_color = _get_metric_hex(_get_fixed_color(card_data.fixed_to_date))
+    if security_icon:
+        metric_table = Table(
+            [[security_icon, Paragraph(f"<b><font color='{fixed_color}'>{card_data.fixed_to_date}</font></b>", value_style)]],
+            colWidths=[0.35 * inch, 1.95 * inch],
+        )
+        metric_table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("ALIGN", (1, 0), (1, -1), "LEFT"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        left_data.append([metric_table])
+        left_data.append([Paragraph("Vulnerabilities<br/>Fixed to Date", label_style)])
+    else:
+        left_data.append([Paragraph(f"<b><font color='{fixed_color}'>{card_data.fixed_to_date}</font></b>", value_style)])
+        left_data.append([Paragraph("Vulnerabilities<br/>Fixed to Date", label_style)])
 
     left_table = Table(left_data, colWidths=[2.6 * inch])
     left_table.setStyle(
