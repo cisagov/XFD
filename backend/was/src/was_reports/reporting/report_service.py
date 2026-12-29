@@ -14,6 +14,7 @@ from was_reports.qualys.qualys_client import QualysClient
 from was_reports.reporting import (
     attachments_embedder,
     chart_renderer,
+    cover_page_renderer,
     latex_renderer,
     model_builder,
     report_artifacts,
@@ -176,7 +177,13 @@ def generate_unencrypted_report(
             report_date=current_time.date(),
         )
 
-        # Render PDF using ReportLab (instead of LaTeX)
+        # Generate background cover page PDF
+        cover_page_bytes = cover_page_renderer.generate_cover_page(
+            cover_data=report_model.cover,
+            asset_dir=paths.asset_directory,
+        )
+
+        # Render main PDF using ReportLab (starting from TOC, cover prepended in post-processing)
         pdf_path = paths.output_directory / f"report-{stakeholder_tag}.pdf"
         reportlab_generator.render_report_pdf(
             filename=str(pdf_path),
@@ -184,10 +191,16 @@ def generate_unencrypted_report(
             asset_directory=paths.asset_directory,
         )
 
+        # Prepend background cover page to the generated PDF
+        pdf_path = cover_page_renderer.prepend_cover_page_to_pdf(
+            cover_page_bytes=cover_page_bytes,
+            pdf_path=pdf_path,
+        )
+
         # Embed attachments into PDF
         pdf_path = attachments_embedder.embed_attachments_in_pdf(pdf_path, report_model)
 
-        logger.info("Generated ReportLab PDF: %s", pdf_path)
+        logger.info("Generated ReportLab PDF with cover page: %s", pdf_path)
         return pdf_path
 
 

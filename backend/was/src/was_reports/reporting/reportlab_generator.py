@@ -63,14 +63,21 @@ def _draw_pdf_background(canvas, background_path: str) -> None:
 
 
 def _draw_page_number(canvas, doc) -> None:
-    """Draw the page number footer in dhs-blue, bottom-right."""
+    """Draw the page number footer in dhs-blue, bottom-right.
+
+    Note: Page numbers are offset by 1 to account for prepended cover page.
+    ReportLab counts pages starting from 1, but the actual PDF has the cover
+    page prepended as page 1, so TOC becomes page 2, etc.
+    """
     canvas.saveState()
     canvas.setFillColor(DHS_BLUE)
     canvas.setFont("FranklinGothic", styles.FONT_SIZE_BASE)
+    # Add 1 to page number to account for prepended cover page
+    page_num = doc.page + 1
     canvas.drawRightString(
         PAGE_WIDTH - styles.MARGIN_RIGHT_IN * inch,
         0.5 * inch,
-        str(doc.page),
+        str(page_num),
     )
     canvas.restoreState()
 

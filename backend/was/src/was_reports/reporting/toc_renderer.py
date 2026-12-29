@@ -80,8 +80,7 @@ def render_toc_page(
         spaceAfter=0,
     )
 
-    # Add TOC title (with extra top spacing to account for 1.0" logo drawn on canvas)
-    story.append(Spacer(1, 1.6 * inch))
+    # Add TOC title (no extra spacing - frame margin handles layout)
     toc_title = Paragraph("Table of Contents", toc_title_style)
     story.append(toc_title)
 
@@ -130,9 +129,6 @@ def render_toc_page(
         )
     )
     story.append(toc_table)
-
-    # Add spacing before page break
-    story.append(Spacer(1, 0.5 * inch))
 
     # Add page break to move to next section
     story.append(NextPageTemplate("ContentPage"))

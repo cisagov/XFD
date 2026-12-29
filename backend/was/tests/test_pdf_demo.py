@@ -11,7 +11,12 @@ from pathlib import Path
 import tempfile
 
 # Third-Party Libraries
-from was_reports.reporting import attachments_embedder, chart_renderer, reportlab_generator
+from was_reports.reporting import (
+    attachments_embedder,
+    chart_renderer,
+    cover_page_renderer,
+    reportlab_generator,
+)
 from was_reports.reporting.report_model import (
     Attachment,
     ChartPaths,
@@ -296,10 +301,24 @@ def test_generate_sample_pdf():
 
     # Generate PDF to /tmp for easy inspection
     output_path = "/tmp/was_report_demo.pdf"
+
+    # Generate cover page background
+    cover_page_bytes = cover_page_renderer.generate_cover_page(
+        cover_data=model.cover,
+        asset_dir=asset_dir,
+    )
+
+    # Render main PDF (starting from TOC, cover prepended in post-processing)
     result_path = reportlab_generator.render_report_pdf(
         output_path,
         model,
         asset_dir,
+    )
+
+    # Prepend background cover page to the generated PDF
+    result_path = cover_page_renderer.prepend_cover_page_to_pdf(
+        cover_page_bytes=cover_page_bytes,
+        pdf_path=result_path,
     )
 
     # Embed attachments into the generated PDF
