@@ -443,6 +443,66 @@ class ActiveWorkerStateTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unable to verify active"):
             peScanController.get_active_worker_state()
 
+    @patch.dict(
+        os.environ,
+        {
+            "IS_LOCAL": "",
+            "FLARE_API_KEYS": "k1,k2,k3,k4",
+            "FARGATE_SG_ID": "sg-test",
+            "FARGATE_SUBNET_ID": "subnet-test",
+        },
+    )
+    @patch.object(peScanController, "queue_messages", return_value={"flare_events": 1})
+    @patch.object(peScanController, "queue_url_for_scan", return_value="test-queue")
+    @patch.object(peScanController.boto3, "client")
+    def test_second_flare_launch_blocked_when_first_uses_all_keys(
+        self, mock_client, _mock_queue_url, mock_queue
+    ):
+        """Block a second scan while the first can uses entire key pool."""
+        ecs = mock_client.return_value
+        paginate = ecs.get_paginator.return_value.paginate
+        paginate.return_value = []
+        ecs.run_task.return_value = {"tasks": [{"taskArn": "test-task"}]}
+
+        with patch.dict(
+            peScanController.KEYED_SCANS["flare_events"],
+            {"validate": lambda keys, max_valid=None: keys},
+        ):
+            first = peScanController.handler(
+                {"scans": ["flare_events"], "orgs": ["DHS"], "taskCount": 4}, None
+            )
+
+        self.assertEqual(first["statusCode"], 200)
+        self.assertEqual(json.loads(first["body"])["started"], {"flare_events": 4})
+
+        overrides = [call.kwargs["overrides"] for call in ecs.run_task.call_args_list]
+        assigned_keys = [
+            item["value"]
+            for override in overrides
+            for item in override["containerOverrides"][0]["environment"]
+            if item["name"] == "FLARE_API_KEY"
+        ]
+        self.assertEqual(assigned_keys, ["k1", "k2", "k3", "k4"])
+
+        paginate.return_value = [{"taskArns": ["task1", "task2", "task3", "task4"]}]
+        ecs.describe_tasks.return_value = {
+            "tasks": [
+                {"lastStatus": "RUNNING", "overrides": override}
+                for override in overrides
+            ]
+        }
+        ecs.run_task.reset_mock()
+        mock_queue.reset_mock()
+
+        second = peScanController.handler(
+            {"scans": ["flare_creds"], "orgs": ["DHS"], "taskCount": 4}, None
+        )
+
+        self.assertEqual(second["statusCode"], 400)
+        self.assertIn("No unused API keys available for flare_creds", second["body"])
+        mock_queue.assert_not_called()
+        ecs.run_task.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
