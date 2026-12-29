@@ -360,102 +360,75 @@ def _create_right_panel(card_data, label_style, value_style):
     Returns:
         Table representing right panel
     """
-    # Header style for "HIGH LEVEL FINDINGS"
+    # Header style for "HIGH LEVEL FINDINGS" - darker blue background
     header_style = ParagraphStyle(
         name="FindingsHeader",
         fontName="FranklinGothic-Bold",
         fontSize=10,
         textColor=colors.white,
         alignment=1,
-        backColor=colors.HexColor("#B8D4E8"),
+        backColor=colors.HexColor("#005288"),  # Darker blue like legacy
     )
 
-    # Get colors for each metric
-    total_vulns_color = _get_color(card_data.total_vulns > 0)
-    new_vulns_color = _get_color(card_data.new_vulns > 0)
-    reopened_color = _get_color(card_data.reopened > 0)
-    sensitive_color = _get_color(card_data.sensitive > 0)
+    # Label style with dark gray text (underline applied via HTML markup)
+    findings_label_style = ParagraphStyle(
+        name="FindingsLabel",
+        fontName="FranklinGothic",
+        fontSize=8,
+        textColor=colors.HexColor("#113260"),  # Dark gray/blue like legacy
+        alignment=1,  # Center
+    )
 
-    # 2x2 grid of metrics
+    # Red value style for all HIGH LEVEL FINDINGS metrics
+    red_value_style = ParagraphStyle(
+        name="RedValue",
+        fontName="FranklinGothic-Bold",
+        fontSize=20,
+        textColor=gen.METRIC_RED,  # Red text color
+        alignment=1,  # Center
+    )
+
+    # 2x2 grid of metrics - LABEL ON TOP (with underline via HTML), VALUE BELOW (all red)
     metrics_grid = [
         [
-            Paragraph(
-                f"<b><font color='{_get_metric_hex(total_vulns_color)}'>{card_data.total_vulns}</font></b>",
-                value_style,
-            ),
-            Paragraph(
-                f"<b><font color='{_get_metric_hex(new_vulns_color)}'>{card_data.new_vulns}</font></b>",
-                value_style,
-            ),
+            Paragraph("<u>ACTIVE VULNERABILITIES</u>", findings_label_style),
+            Paragraph("<u>NEW VULNERABILITIES</u>", findings_label_style),
         ],
         [
-            Paragraph("ACTIVE VULNERABILITIES", label_style),
-            Paragraph("NEW VULNERABILITIES", label_style),
+            Paragraph(f"<b>{card_data.total_vulns}</b>", red_value_style),
+            Paragraph(f"<b>{card_data.new_vulns}</b>", red_value_style),
         ],
         [Spacer(1, 0.08 * inch), Spacer(1, 0.08 * inch)],
         [
-            Paragraph(
-                f"<b><font color='{_get_metric_hex(reopened_color)}'>{card_data.reopened}</font></b>",
-                value_style,
-            ),
-            Paragraph(
-                f"<b><font color='{_get_metric_hex(sensitive_color)}'>{card_data.sensitive}</font></b>",
-                value_style,
-            ),
+            Paragraph("<u>REOPENED VULNERABILITIES</u>", findings_label_style),
+            Paragraph("<u>SENSITIVE CONTENT</u>", findings_label_style),
         ],
         [
-            Paragraph("REOPENED VULNERABILITIES", label_style),
-            Paragraph("SENSITIVE CONTENT", label_style),
+            Paragraph(f"<b>{card_data.reopened}</b>", red_value_style),
+            Paragraph(f"<b>{card_data.sensitive}</b>", red_value_style),
         ],
     ]
 
+    # Build right panel with header and metrics grid (label on top, value below)
     right_data = [
         [Paragraph("HIGH LEVEL FINDINGS", header_style)],
-        [Spacer(1, 0.1 * inch)],
-    ] + [[Paragraph("", label_style)] for _ in range(len(metrics_grid))]
-
-    # Actually, let's restructure this more simply
-    right_data = [
-        [
-            Paragraph("HIGH LEVEL FINDINGS", header_style),
-        ],
         [Spacer(1, 0.04 * inch)],
-        [
-            Paragraph(
-                f"<b><font color='{_get_metric_hex(total_vulns_color)}'>{card_data.total_vulns}</font></b><br/>"
-                f"<font size=7>ACTIVE VULNERABILITIES</font>",
-                value_style,
-            ),
-            Paragraph(
-                f"<b><font color='{_get_metric_hex(new_vulns_color)}'>{card_data.new_vulns}</font></b><br/>"
-                f"<font size=7>NEW VULNERABILITIES</font>",
-                value_style,
-            ),
-        ],
-        [Spacer(1, 0.04 * inch), Spacer(1, 0.04 * inch)],
-        [
-            Paragraph(
-                f"<b><font color='{_get_metric_hex(reopened_color)}'>{card_data.reopened}</font></b><br/>"
-                f"<font size=7>REOPENED VULNERABILITIES</font>",
-                value_style,
-            ),
-            Paragraph(
-                f"<b><font color='{_get_metric_hex(sensitive_color)}'>{card_data.sensitive}</font></b><br/>"
-                f"<font size=7>SENSITIVE CONTENT</font>",
-                value_style,
-            ),
-        ],
     ]
+
+    # Add metrics grid rows
+    right_data.extend(metrics_grid)
 
     right_table = Table(right_data, colWidths=[2.1 * inch, 2.1 * inch])
     right_table.setStyle(
         TableStyle(
             [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#B8D4E8")),
+                # Header background - darker blue
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#005288")),
+                # Rest of content - white background
                 ("BACKGROUND", (0, 1), (-1, -1), colors.white),
-                # Remove internal grid lines - only outer borders
+                # Borders
                 ("LINEBELOW", (0, 0), (-1, 0), 1, colors.black),
-                ("LINEABOVE", (0, 1), (-1, 1), 0.5, colors.grey),
+                # Padding and alignment
                 ("LEFTPADDING", (0, 0), (-1, -1), 8),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 8),
                 ("TOPPADDING", (0, 0), (-1, -1), 4),
