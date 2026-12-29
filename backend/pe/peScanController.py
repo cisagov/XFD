@@ -91,7 +91,7 @@ SCAN_CATALOG = {
     "dnsmonitor": {"scan": "dnsmonitor", "count": 1, "max_workers": 1},
     "dnstwist": {"scan": "dnstwist", "count": 10, "max_workers": 50},
     "flare_creds": {"scan": "flare_creds", "count": 2, "max_workers": 4},
-    "flare_events": {"scan": "flare_events", "count": 4, "max_workers": 4},
+    "flare_events": {"scan": "flare_events", "count": 2, "max_workers": 4},
     "flare_ident_prune": {"scan": "flare_ident_prune", "count": 1, "max_workers": 1},
     "flare_ident_refresh": {
         "scan": "flare_ident_refresh",
@@ -794,6 +794,11 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
             scan["count"] = min(requested, available)
         # If any scan blocked due to worker limits, return 409
         if blocked_error is not None:
+            LOGGER.warning(
+                "Scan launch blocked by worker limits: %s. Worker status: %s",
+                blocked_error,
+                worker_status,
+            )
             return {
                 "statusCode": 409,
                 "body": json.dumps(
