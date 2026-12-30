@@ -233,7 +233,7 @@ run "encrypted_events" {
         Principal = "*"
         Action    = "sns:Publish"
         Resource  = aws_sns_topic.was_ses_events[0].arn
-        Condition = { ArnNotEquals = { "aws:SourceArn" = aws_ses_configuration_set.was_reporting[0].arn } }
+        Condition = { ArnNotEqualsIfExists = { "aws:SourceArn" = aws_ses_configuration_set.was_reporting[0].arn } }
       },
       {
         Sid       = "DenyInsecureTransport"

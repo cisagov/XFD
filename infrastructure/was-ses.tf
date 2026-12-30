@@ -175,13 +175,15 @@ resource "aws_sns_topic_policy" "was_ses_events" {
       },
       {
         # Block direct publishes even from same-account identities with SNS grants.
+        # ArnNotEqualsIfExists fires when aws:SourceArn is absent (direct IAM calls)
+        # as well as when it is present but does not match the configuration set.
         Sid       = "DenyOtherSources"
         Effect    = "Deny"
         Principal = "*"
         Action    = "sns:Publish"
         Resource  = aws_sns_topic.was_ses_events[0].arn
         Condition = {
-          ArnNotEquals = { "aws:SourceArn" = aws_ses_configuration_set.was_reporting[0].arn }
+          ArnNotEqualsIfExists = { "aws:SourceArn" = aws_ses_configuration_set.was_reporting[0].arn }
         }
       },
       {

@@ -82,11 +82,14 @@ was_reporting_ses_email_source = "reports@example.org"
   Arrange an encrypted test subscription with access and retention controls
   before sending. Preserve the SNS envelope by disabling raw delivery.
 - **Workload owner** confirms the exact reporting instance role. Creating the
-  new role grants direct trust to that role. In the same account that trust
-  can permit assumption immediately, even before the caller policy changes.
-  Approve that access before provisioning. Record the active external role ARN,
-  sender, Region and mailer version in the restricted deployment record for
-  rollback. Keep the external sending path available through cutover validation.
+  new role adds a trust entry for the reporting role. IAM role assumption always
+  requires both the trust policy on the target role and an `sts:AssumeRole`
+  permission in the caller's identity policy. In Phase 1 the caller policy still
+  targets the external role, so assumption of the new XFD sender is not possible
+  until Phase 2. Confirm that scope before provisioning. Record the active
+  external role ARN, sender, Region and mailer version in the restricted
+  deployment record for rollback. Keep the external sending path available
+  through cutover validation.
 
 ## Deployment by the authorized owner
 
