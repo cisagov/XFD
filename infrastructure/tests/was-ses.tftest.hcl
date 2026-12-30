@@ -4,7 +4,7 @@ mock_provider "aws" { alias = "main" }
 mock_provider "aws" { alias = "other" }
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
-    defaults = { account_id = "111111111111" }
+    defaults = { account_id = "957221700844" }
   }
   mock_data "aws_region" {
     defaults = { name = "us-east-1" }
@@ -22,7 +22,7 @@ mock_provider "aws" {
   }
   mock_resource "aws_iam_role" {
     override_during = plan
-    defaults        = { arn = "arn:aws:iam::111111111111:role/crossfeed-was-reporting-test" }
+    defaults        = { arn = "arn:aws:iam::957221700844:role/crossfeed-was-reporting-test" }
   }
 }
 mock_provider "aws" {
@@ -30,16 +30,16 @@ mock_provider "aws" {
   override_during = plan
 
   mock_resource "aws_ses_configuration_set" {
-    defaults = { arn = "arn:aws:ses:us-east-1:111111111111:configuration-set/was-reporting-test" }
+    defaults = { arn = "arn:aws:ses:us-east-1:957221700844:configuration-set/was-reporting-test" }
   }
   mock_resource "aws_iam_role" {
-    defaults = { arn = "arn:aws:iam::111111111111:role/crossfeed-was-ses-sender-test" }
+    defaults = { arn = "arn:aws:iam::957221700844:role/crossfeed-was-ses-sender-test" }
   }
   mock_resource "aws_sns_topic" {
-    defaults = { arn = "arn:aws:sns:us-east-1:111111111111:was-ses-events-test" }
+    defaults = { arn = "arn:aws:sns:us-east-1:957221700844:was-ses-events-test" }
   }
   mock_resource "aws_kms_key" {
-    defaults = { arn = "arn:aws:kms:us-east-1:111111111111:key/11111111-2222-3333-4444-555555555555" }
+    defaults = { arn = "arn:aws:kms:us-east-1:957221700844:key/11111111-2222-3333-4444-555555555555" }
   }
 }
 
@@ -60,9 +60,9 @@ run "disabled_by_default" {
       output.was_ses_email_identity_arn == null,
       output.was_ses_region == null,
       output.was_ses_sender_email == null,
-      jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement[0].Resource == var.was_reporting_ses_role_arn,
+      length(aws_iam_role_policy.was_reporting_ses_assume_role) == 0,
     ])
-    error_message = "An enabled WAS host must retain its current role and create no SES resources by default."
+    error_message = "An enabled WAS host alone must create no SES resources or assume-role grant."
   }
 }
 
@@ -75,7 +75,7 @@ variables {
   automated_test_reports_bucket_name = "test"
   fixture = {
     enabled             = true
-    account_id          = "111111111111"
+    account_id          = "957221700844"
     use_domain_identity = true
   }
 }
@@ -91,9 +91,18 @@ run "report_sender" {
       Effect    = "Allow"
       Action    = "sts:AssumeRole"
       Sid       = "AllowWasReportingEC2"
-      Principal = { AWS = "arn:aws:iam::111111111111:role/crossfeed-was-reporting-test" }
+      Principal = { AWS = "arn:aws:iam::957221700844:role/crossfeed-was-reporting-test" }
     }]
     error_message = "Trust must be limited to the approved workload role."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement == [{
+      Sid      = "AssumeExactSesRole"
+      Effect   = "Allow"
+      Action   = "sts:AssumeRole"
+      Resource = aws_iam_role.was_ses_sender[0].arn
+    }] && output.was_ses_sender_role_arn == "arn:aws:iam::957221700844:role/crossfeed-was-ses-sender-test"
+    error_message = "The workload must assume only the XFD-managed sender returned to the mailer."
   }
   assert {
     condition = jsondecode(aws_iam_role_policy.was_ses_sender_send[0].policy).Statement == [{
@@ -101,7 +110,7 @@ run "report_sender" {
       Sid    = "SendRawEmailViaIdentity"
       Action = "ses:SendRawEmail"
       Resource = [
-        "arn:aws:ses:us-east-1:111111111111:identity/example.org",
+        "arn:aws:ses:us-east-1:957221700844:identity/example.org",
         aws_ses_configuration_set.was_reporting[0].arn,
       ]
       Condition = { StringEquals = { "ses:FromAddress" = "reports@example.org" } }
@@ -115,7 +124,6 @@ run "report_sender" {
       aws_ses_event_destination.was_reporting_sns[0].matching_types == toset(["delivery", "bounce", "complaint", "reject"]) &&
       aws_ses_event_destination.was_reporting_sns[0].configuration_set_name == "was-reporting-test" &&
       aws_ses_event_destination.was_reporting_sns[0].sns_destination[0].topic_arn == aws_sns_topic.was_ses_events[0].arn &&
-      jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement[0].Resource == var.was_reporting_ses_role_arn &&
       output.was_ses_region == "us-east-1" &&
       output.was_ses_sender_email == "reports@example.org" &&
       output.was_ses_events_topic_arn == aws_sns_topic.was_ses_events[0].arn &&
@@ -132,7 +140,7 @@ run "encrypted_events" {
   }
   assert {
     condition = (
-      output.was_ses_email_identity_arn == "arn:aws:ses:us-east-1:111111111111:identity/reports@example.org" &&
+      output.was_ses_email_identity_arn == "arn:aws:ses:us-east-1:957221700844:identity/reports@example.org" &&
       !aws_sns_topic.was_ses_events[0].fifo_topic &&
       aws_sns_topic.was_ses_events[0].kms_master_key_id == aws_kms_key.was_ses_events[0].arn &&
       aws_kms_key.was_ses_events[0].enable_key_rotation
@@ -210,34 +218,44 @@ run "skip_without_workload" {
     was_ses                       = var.fixture
   }
   assert {
-    condition     = length(aws_iam_role.was_ses_sender) == 0 && length(aws_sns_topic.was_ses_events) == 0
+    condition     = length(aws_iam_role.was_ses_sender) == 0 && length(aws_sns_topic.was_ses_events) == 0 && length(aws_iam_role_policy.was_reporting_ses_assume_role) == 0
     error_message = "The new sender and topic require the approved reporting workload."
   }
 }
 
-run "explicit_cutover" {
+run "skip_wrong_workload_account" {
   command = plan
   variables {
-    was_ses                    = var.fixture
-    was_reporting_ses_role_arn = "arn:aws:iam::111111111111:role/crossfeed-was-ses-sender-test"
+    was_ses = var.fixture
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "222222222222" }
   }
   assert {
-    condition = jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement == [{
-      Sid      = "AssumeExactSesRole"
-      Effect   = "Allow"
-      Action   = "sts:AssumeRole"
-      Resource = output.was_ses_sender_role_arn
-    }]
-    error_message = "Cutover must retain a single exact caller-policy grant."
+    condition     = length(aws_iam_role.was_ses_sender) == 0 && length(aws_iam_role_policy.was_reporting_ses_assume_role) == 0
+    error_message = "A workload outside the XFD account must not get an SES role or grant."
   }
 }
 
-run "reject_wildcard_role" {
+run "skip_wrong_region" {
   command = plan
   variables {
-    was_reporting_ses_role_arn = "arn:aws:iam::222222222222:role/was*"
+    was_ses    = var.fixture
+    aws_region = "us-west-2"
   }
-  expect_failures = [var.was_reporting_ses_role_arn]
+  assert {
+    condition     = length(aws_iam_role.was_ses_sender) == 0 && length(aws_iam_role_policy.was_reporting_ses_assume_role) == 0
+    error_message = "The XFD sender and workload grant must be limited to us-east-1."
+  }
+}
+
+run "reject_other_account" {
+  command = plan
+  variables {
+    was_ses = merge(var.fixture, { account_id = "222222222222" })
+  }
+  expect_failures = [var.was_ses]
 }
 
 run "reject_invalid_account" {

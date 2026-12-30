@@ -941,41 +941,6 @@ variable "techops_reports" {
   }
 }
 
-variable "was_reporting_ses_role_arn" {
-  description = "Exact IAM role ARN the WAS reporting instance may assume for SES delivery."
-  type        = string
-  default     = "arn:aws:iam::246048611598:role/SesSendEmail-cyber.dhs.gov"
-
-  validation {
-    condition = try(
-      length(split(":", var.was_reporting_ses_role_arn)) == 6 &&
-      split(":", var.was_reporting_ses_role_arn)[0] == "arn" &&
-      contains(
-        ["aws", "aws-cn", "aws-us-gov", "aws-iso", "aws-iso-b", "aws-iso-e", "aws-iso-f"],
-        split(":", var.was_reporting_ses_role_arn)[1]
-      ) &&
-      split(":", var.was_reporting_ses_role_arn)[2] == "iam" &&
-      split(":", var.was_reporting_ses_role_arn)[3] == "" &&
-      length(split(":", var.was_reporting_ses_role_arn)[4]) == 12 &&
-      length([
-        for index in range(12) : substr(split(":", var.was_reporting_ses_role_arn)[4], index, 1)
-        if contains(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], substr(split(":", var.was_reporting_ses_role_arn)[4], index, 1))
-      ]) == 12 &&
-      length(split(":", var.was_reporting_ses_role_arn)[5]) > 5 &&
-      substr(split(":", var.was_reporting_ses_role_arn)[5], 0, 5) == "role/" &&
-      !contains(split("/", substr(
-        split(":", var.was_reporting_ses_role_arn)[5],
-        5,
-        length(split(":", var.was_reporting_ses_role_arn)[5]) - 5
-      )), "") &&
-      replace(split(":", var.was_reporting_ses_role_arn)[5], "*", "") == split(":", var.was_reporting_ses_role_arn)[5] &&
-      replace(split(":", var.was_reporting_ses_role_arn)[5], "?", "") == split(":", var.was_reporting_ses_role_arn)[5],
-      false
-    )
-    error_message = "The WAS reporting SES role must be an exact IAM role ARN."
-  }
-}
-
 variable "was_reporting_ami_id" {
   description = "AMI ID for the WAS reporting EC2 instance in the DMZ environment."
   type        = string
@@ -1018,7 +983,7 @@ variable "was_reporting_security_group_id" {
 }
 
 variable "was_ses" {
-  description = "Opt into WAS SES provisioning in the approved account. This does not switch the current mailer."
+  description = "Opt into the XFD WAS sending role and its matching workload grant in us-east-1."
   type = object({
     enabled             = bool
     account_id          = string
@@ -1032,11 +997,10 @@ variable "was_ses" {
 
   validation {
     condition = try(!var.was_ses.enabled || (
-      length(var.was_ses.account_id) == 12 &&
-      alltrue([for digit in split("", var.was_ses.account_id) : contains(split("", "0123456789"), digit)]) &&
+      var.was_ses.account_id == "957221700844" &&
       var.was_ses.use_domain_identity != null
     ), false)
-    error_message = "Enabling WAS SES requires the approved 12-digit sending account ID and an explicit identity type."
+    error_message = "Enabling WAS SES requires XFD account 957221700844 and an explicit identity type."
   }
 }
 

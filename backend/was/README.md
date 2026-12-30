@@ -339,7 +339,7 @@ WAS_REPORTS_KMS_KEY_ID=
 WAS_PASSWORD_LENGTH=24
 AWS_DEFAULT_REGION=us-east-1
 WAS_EMAIL_SOURCE=verified-sender@example.gov
-WAS_SES_ROLE_ARN=arn:aws:iam::246048611598:role/SesSendEmail-cyber.dhs.gov
+WAS_SES_ROLE_ARN=replace-me-ses-role-arn
 ```
 
 The current database default, `WAS_DB_SSLMODE=require`, encrypts the PostgreSQL
@@ -441,19 +441,17 @@ trust the EC2 role, and the sending role must permit `ses:SendRawEmail` for the
 approved sender identity. Role-assumption failures fail delivery without
 falling back to the EC2 role for SES.
 
-`infrastructure/was-reporting.tf` grants the instance permission to assume
-`was_reporting_ses_role_arn`. The current external role owner manages its trust.
-The optional `infrastructure/was-ses.tf` creates a separate sending role,
-trust policy and event destination. It is disabled by default.
-After approved provisioning, the deployment owner can retrieve the new ARN
-with `terraform output -raw was_ses_sender_role_arn` from the matching state.
-Keep the current role until the [WAS SES cutover](docs/ses-sending-and-events.md)
-updates the instance policy and runtime together.
+When enabled, `infrastructure/was-ses.tf` provisions the XFD sending role
+in account `957221700844` in `us-east-1`. The instance policy in
+`infrastructure/was-reporting.tf` references that role directly. Provisioning
+is disabled by default. Review the [WAS SES cutover](docs/ses-sending-and-events.md)
+before applying changes to a host with an existing mail policy.
 
-On EC2, replace the unused `WAS_SES_PROFILE` entry in `.env` with
-`WAS_SES_ROLE_ARN` set to the active role ARN, retain `AWS_DEFAULT_REGION=us-east-1`, and set
-`WAS_EMAIL_SOURCE` to your approved sender. Leave the role ARN blank only
-when intentionally using default credentials for direct SES delivery.
+On EC2, replace the placeholder in `.env` with the exact value of
+`terraform output -raw was_ses_sender_role_arn` from the approved XFD deployment.
+Set `WAS_EMAIL_SOURCE` to `was_ses_sender_email` from the same deployment and
+retain `AWS_DEFAULT_REGION=us-east-1`. Keep sending paused if the outputs are
+unavailable. Do not leave the role ARN blank or use a named profile.
 After pulling code updates, run `make build` before running the mailer or menu.
 Verify the actual report mailer with an approved test recipient; an SES
 message ID indicates acceptance, not confirmed delivery.

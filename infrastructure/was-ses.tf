@@ -1,5 +1,4 @@
-# Use the deployment Region and refuse credentials for a different account.
-# The existing workload stays on was_reporting_ses_role_arn until cutover.
+# Use the XFD deployment credentials for both the workload and the sender.
 provider "aws" {
   alias               = "was_ses"
   region              = var.aws_region
@@ -7,7 +6,11 @@ provider "aws" {
 }
 
 locals {
-  create_was_ses = var.was_ses.enabled && local.create_was_reporting_instance
+  create_was_ses = (
+    var.was_ses.enabled && local.create_was_reporting_instance &&
+    var.aws_partition == "aws" && var.aws_region == "us-east-1" &&
+    data.aws_caller_identity.current.account_id == var.was_ses.account_id
+  )
   was_ses_tags = {
     Project = var.project
     Stage   = var.stage
