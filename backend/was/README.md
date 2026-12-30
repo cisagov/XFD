@@ -339,7 +339,7 @@ WAS_REPORTS_KMS_KEY_ID=
 WAS_PASSWORD_LENGTH=24
 AWS_DEFAULT_REGION=us-east-1
 WAS_EMAIL_SOURCE=verified-sender@example.gov
-WAS_SES_ROLE_ARN=arn:aws:iam::246048611598:role/SesSendEmail-cyber.dhs.gov
+WAS_SES_ROLE_ARN=replace-me-ses-role-arn
 ```
 
 The current database default, `WAS_DB_SSLMODE=require`, encrypts the PostgreSQL
@@ -440,15 +440,20 @@ The EC2 role must allow `sts:AssumeRole` on the sending role, that role must
 trust the EC2 role, and the sending role must permit `ses:SendRawEmail` for the
 approved sender identity. Role-assumption failures fail delivery without
 falling back to the EC2 role for SES.
-The Terraform-managed WAS instance role grants `sts:AssumeRole` only for
-`was_reporting_ses_role_arn`. The destination role trust policy remains managed
-outside this repository and must trust the exact WAS instance role before any
-email workflow.
 
-On EC2, replace the unused `WAS_SES_PROFILE` entry in `.env` with the
-`WAS_SES_ROLE_ARN` entry above, retain `AWS_DEFAULT_REGION=us-east-1`, and set
-`WAS_EMAIL_SOURCE` to your approved sender. Leave the role ARN blank only
-when intentionally using default credentials for direct SES delivery.
+Keep using the existing external SES role for reports and tracker digests
+until the bounce project is complete and the cutover is approved. On EC2,
+set `WAS_SES_ROLE_ARN` in `.env` to the active role specified by Terraform's
+`was_reporting_ses_role_arn`. Keep the approved `WAS_EMAIL_SOURCE` and
+`AWS_DEFAULT_REGION=us-east-1`. Do not leave the role ARN blank or use a
+named profile.
+
+`was_ses.enabled` defaults to false. Enabling it provisions the XFD sending
+role and event resources in account `957221700844` in `us-east-1` alongside
+the existing sender. Leave the instance policy and mailer settings unchanged
+during provisioning. Use the new `was_ses_sender_role_arn` output for live
+mail only at the [WAS SES cutover](docs/ses-sending-and-events.md).
+
 After pulling code updates, run `make build` before running the mailer or menu.
 Verify the actual report mailer with an approved test recipient; an SES
 message ID indicates acceptance, not confirmed delivery.

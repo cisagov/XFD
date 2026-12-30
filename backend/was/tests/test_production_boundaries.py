@@ -162,8 +162,17 @@ class ProductionBoundaryTests(unittest.TestCase):
         self.assertNotIn('"s3:DeleteObject"', terraform_source)
         self.assertIn("/was_reports/*", terraform_source)
         self.assertIn("/capacity/*", terraform_source)
-        self.assertIn('Action   = "sts:AssumeRole"', terraform_source)
-        self.assertIn("Resource = var.was_reporting_ses_role_arn", terraform_source)
+        assume_policy = terraform_source.split(
+            'resource "aws_iam_role_policy" "was_reporting_ses_assume_role" {', 1
+        )[1].split("\n}", 1)[0]
+        self.assertIn(
+            "count = local.create_was_reporting_instance ? 1 : 0", assume_policy
+        )
+        self.assertIn("role  = aws_iam_role.was_reporting[0].id", assume_policy)
+        self.assertIn('Action   = "sts:AssumeRole"', assume_policy)
+        self.assertIn("Resource = var.was_reporting_ses_role_arn", assume_policy)
+        self.assertNotIn("local.create_was_ses", assume_policy)
+        self.assertNotIn("aws_iam_role.was_ses_sender", assume_policy)
 
     def test_was_first_boot_uses_only_the_dedicated_minimal_bootstrap(self) -> None:
         """Keep manifest installation separate from Terraform first boot."""
@@ -220,19 +229,27 @@ class ProductionBoundaryTests(unittest.TestCase):
         )
         kms_validation = variables_source.split(
             'variable "was_reporting_reports_kms_key_arn"', 1
-        )[1].split('variable "was_reporting_ses_role_arn"', 1)[0]
-        ses_validation = variables_source.split(
+        )[1].split("\n}", 1)[0]
+        role_validation = variables_source.split(
             'variable "was_reporting_ses_role_arn"', 1
-        )[1].split('variable "was_reporting_ami_id"', 1)[0]
+        )[1].split("\n}", 1)[0]
+        for variable_name, validation in (
+            ("was_reporting_reports_kms_key_arn", kms_validation),
+            ("was_reporting_ses_role_arn", role_validation),
+        ):
+            with self.subTest(variable=variable_name):
+                self.assertNotIn("startswith(", validation)
+                self.assertNotIn("nullable", validation)
+                self.assertIn("replace(", validation)
+                self.assertIn('"*", ""', validation)
+                self.assertIn('"?", ""', validation)
+                self.assertIn("for index in range(12)", validation)
+                self.assertNotIn("tonumber(", validation)
 
-        for validation in (kms_validation, ses_validation):
-            self.assertNotIn("startswith(", validation)
-            self.assertNotIn("nullable", validation)
-            self.assertIn("replace(", validation)
-            self.assertIn('"*", ""', validation)
-            self.assertIn('"?", ""', validation)
-            self.assertIn("for index in range(12)", validation)
-            self.assertNotIn("tonumber(", validation)
+        ses_validation = variables_source.split('variable "was_ses" {', 1)[1].split(
+            "\n}", 1
+        )[0]
+        self.assertIn('var.was_ses.account_id == "957221700844"', ses_validation)
 
 
 if __name__ == "__main__":

@@ -101,6 +101,9 @@ resource "aws_iam_role_policy" "was_reporting_ses_assume_role" {
   name  = "crossfeed-was-reporting-${var.stage}-ses-assume-role"
   role  = aws_iam_role.was_reporting[0].id
 
+  # Points to the active sending role. The bounce project cutover will update
+  # this to the XFD-managed was_ses_sender_role_arn output once the new send
+  # path and mailer integration are validated.
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [

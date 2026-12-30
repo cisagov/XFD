@@ -53,6 +53,36 @@ output "was_reporting_private_ip" {
   value       = try(aws_instance.was_reporting[0].private_ip, null)
 }
 
+output "was_ses_sender_role_arn" {
+  description = "XFD sending role ARN. Use it for was_reporting_ses_role_arn and WAS_SES_ROLE_ARN only at the approved bounce project cutover."
+  value       = local.create_was_ses ? aws_iam_role.was_ses_sender[0].arn : null
+}
+
+output "was_ses_configuration_set_name" {
+  description = "ConfigurationSetName for WAS report sends after mailer integration."
+  value       = local.create_was_ses ? aws_ses_configuration_set.was_reporting[0].name : null
+}
+
+output "was_ses_events_topic_arn" {
+  description = "Encrypted SNS topic for WAS Delivery, Bounce, Complaint and Reject events."
+  value       = local.create_was_ses ? aws_sns_topic.was_ses_events[0].arn : null
+}
+
+output "was_ses_email_identity_arn" {
+  description = "Existing verified SES address or domain identity selected for WAS."
+  value       = local.create_was_ses ? local.was_ses_identity_arn : null
+}
+
+output "was_ses_region" {
+  description = "AWS Region for WAS SES and SNS."
+  value       = local.create_was_ses ? var.aws_region : null
+}
+
+output "was_ses_sender_email" {
+  description = "Exact From address authorized by the new sending role."
+  value       = local.create_was_ses ? var.was_reporting_ses_email_source : null
+}
+
 output "techops_reports_producer_iam_policy_json" {
   description = "Identity policy for the external producer-role owners to review and attach."
   value = var.techops_reports.enabled ? jsonencode({
