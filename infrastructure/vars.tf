@@ -993,6 +993,12 @@ variable "was_reporting_ses_email_source" {
   }
 }
 
+variable "was_ses_events_subscription_email" {
+  description = "Email address to subscribe to the WAS SES delivery events SNS topic for bounce and complaint monitoring. Leave empty (the default) to create no subscription."
+  type        = string
+  default     = ""
+}
+
 variable "cloudtrail_name" {
   description = "cloudtrail_name"
   type        = string

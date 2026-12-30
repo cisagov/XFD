@@ -440,10 +440,10 @@ The EC2 role must allow `sts:AssumeRole` on the sending role, that role must
 trust the EC2 role, and the sending role must permit `ses:SendRawEmail` for the
 approved sender identity. Role-assumption failures fail delivery without
 falling back to the EC2 role for SES.
-The Terraform-managed WAS instance role grants `sts:AssumeRole` only for
-`was_reporting_ses_role_arn`. The destination role trust policy remains managed
-outside this repository and must trust the exact WAS instance role before any
-email workflow.
+Both the sending role and the instance's `sts:AssumeRole` permission are managed
+by `infrastructure/was-ses.tf` and `infrastructure/was-reporting.tf`. Obtain
+`WAS_SES_ROLE_ARN` from `terraform output was_ses_sender_role_arn` after apply.
+No external role or trust policy management is required.
 
 On EC2, replace the unused `WAS_SES_PROFILE` entry in `.env` with the
 `WAS_SES_ROLE_ARN` entry above, retain `AWS_DEFAULT_REGION=us-east-1`, and set

@@ -139,3 +139,16 @@ resource "aws_ses_event_destination" "was_reporting_sns" {
     topic_arn = aws_sns_topic.was_ses_events[0].arn
   }
 }
+
+# ---------------------------------------------------------------------------
+# Optional email subscription for WAS SES delivery events
+# Set was_ses_events_subscription_email to receive bounce and complaint
+# notifications at a monitored address. No subscription is created when the
+# variable is left at its default empty string.
+# ---------------------------------------------------------------------------
+resource "aws_sns_topic_subscription" "was_ses_events_email" {
+  count     = local.create_was_ses && var.was_ses_events_subscription_email != "" ? 1 : 0
+  topic_arn = aws_sns_topic.was_ses_events[0].arn
+  protocol  = "email"
+  endpoint  = var.was_ses_events_subscription_email
+}
