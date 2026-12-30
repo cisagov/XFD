@@ -43,9 +43,14 @@ def _resolve_orgs_arg(orgs: Union[str, List[str]]) -> str:
         if not value:
             raise ValueError("orgs is required")
         return value
-    if not orgs:
-        raise ValueError("orgs is required")
-    return ",".join(orgs)
+    if isinstance(orgs, list):
+        if not all(isinstance(item, str) for item in orgs):
+            raise ValueError("orgs list items must be strings")
+        items = [item.strip() for item in orgs if item.strip()]
+        if not items:
+            raise ValueError("orgs is required")
+        return ",".join(items)
+    raise ValueError("orgs must be a non-empty string or list of strings")
 
 
 def start_fargate_ad_hoc_task(
@@ -200,6 +205,13 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "statusCode": 400,
             "body": json.dumps({"error": "jobId is required"}),
+        }
+    if not isinstance(orgs, (str, list)):
+        return {
+            "statusCode": 400,
+            "body": json.dumps(
+                {"error": "orgs must be a non-empty string or list of strings"}
+            ),
         }
     if not orgs:
         return {

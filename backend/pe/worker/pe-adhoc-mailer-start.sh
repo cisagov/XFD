@@ -8,7 +8,7 @@ export DJANGO_ALLOW_ASYNC_UNSAFE="${DJANGO_ALLOW_ASYNC_UNSAFE:-true}"
 export PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}"
 
 AD_HOC_JOB_ID="${AD_HOC_JOB_ID:?AD_HOC_JOB_ID is required}"
-AD_HOC_ORGS="${AD_HOC_ORGS:-all}"
+AD_HOC_ORGS="${AD_HOC_ORGS:?AD_HOC_ORGS is required (pass 'all' to target every org)}"
 AD_HOC_LOG_LEVEL="${AD_HOC_LOG_LEVEL:-info}"
 
 cd /app/pe_reports_django_project
