@@ -23,6 +23,7 @@ from typing import Any, Dict
 
 # Third-Party Libraries
 import docopt
+from pe_logging import JsonFormatter
 import pe_reports
 from pe_source._version import __version__
 from pe_source.db_backup.db_backup import run_db_backup
@@ -129,12 +130,7 @@ def main():
     )
     if os.getenv("PE_LOG_TO_STDERR", "").lower() in {"1", "true", "yes"}:
         stderr_handler = logging.StreamHandler(sys.stderr)
-        stderr_handler.setFormatter(
-            logging.Formatter(
-                "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-                datefmt="%m/%d/%Y %H:%M:%S",
-            )
-        )
+        stderr_handler.setFormatter(JsonFormatter())
         logging.getLogger().addHandler(stderr_handler)
 
     run_pe_script(validated_args["DATA_SOURCE"], validated_args["--orgs"])

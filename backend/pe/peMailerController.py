@@ -47,6 +47,7 @@ from pe.peScanController import (  # pylint: disable=import-error
     is_local_mode,
     local_worker_dev_mount,
 )
+from pe.src.pe_logging import configure_lambda_logging
 
 LOGGER = logging.getLogger()
 LOGGER.setLevel(logging.INFO)
@@ -101,6 +102,7 @@ def start_fargate_mailer_task(
     subnet = os.environ["FARGATE_SUBNET_ID"]
 
     environment = [
+        {"name": "SERVICE_TYPE", "value": "mailer"},
         {"name": "MAILER_REPORT_DATE", "value": report_date},
         {"name": "MAILER_ORGS", "value": orgs_arg},
         {"name": "PE_LOG_TO_STDERR", "value": "true"},
@@ -159,6 +161,7 @@ def start_local_docker_mailer_task(
         "IS_LOCAL": "true",
         "DJANGO_SETTINGS_MODULE": "pe_reports_django.settings",
         "DJANGO_ALLOW_ASYNC_UNSAFE": "true",
+        "SERVICE_TYPE": "mailer",
         "MAILER_REPORT_DATE": report_date,
         "MAILER_ORGS": orgs_arg,
         "REPORTS_BUCKET_NAME": os.getenv("REPORTS_BUCKET_NAME", "local-reports"),
@@ -298,6 +301,7 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
 
 def handler(event, context):
     """AWS Lambda entrypoint."""
+    configure_lambda_logging()
     try:
         return run(event)
     except ValueError as exc:

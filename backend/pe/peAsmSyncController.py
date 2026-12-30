@@ -41,6 +41,7 @@ from pe.peScanController import (  # pylint: disable=import-error
     is_local_mode,
     local_worker_dev_mount,
 )
+from pe.src.pe_logging import configure_lambda_logging
 from pe.worker_key_planner import api_key_label, plan_worker_keys, worker_key_env
 
 LOGGER = logging.getLogger()
@@ -107,6 +108,7 @@ def start_fargate_asmsync_tasks(
 
     key_environment = worker_key_env("asmsync", worker_api_key)
     environment = [
+        {"name": "SERVICE_TYPE", "value": "asmsync"},
         {"name": "PHASE", "value": phase},
         {"name": "ASMSYNC_ORGS", "value": orgs_arg},
         *[{"name": name, "value": value} for name, value in key_environment.items()],
@@ -171,6 +173,7 @@ def start_local_docker_asmsync_task(
         "IS_LOCAL": "true",
         "DJANGO_SETTINGS_MODULE": "pe_reports_django.settings",
         "DJANGO_ALLOW_ASYNC_UNSAFE": "true",
+        "SERVICE_TYPE": "asmsync",
         "PHASE": phase,
         "ASMSYNC_ORGS": orgs_arg,
         "DB_HOST": os.getenv(
@@ -292,6 +295,7 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
 
 def handler(event, context):
     """AWS Lambda entrypoint."""
+    configure_lambda_logging()
     try:
         return run(event)
     except ValueError as exc:

@@ -60,6 +60,7 @@ from typing import Any, Dict
 import boto3
 from botocore.exceptions import ClientError
 import docopt
+from pe_logging import JsonFormatter
 from pe_mailer._version import __version__
 from pe_mailer.db_query_mailer import get_org_contacts
 from pe_mailer.local_reports import asm_summary_path, report_path
@@ -624,12 +625,7 @@ def main():
     )
     if os.getenv("PE_LOG_TO_STDERR", "").lower() in {"1", "true", "yes"}:
         stderr_handler = logging.StreamHandler(sys.stderr)
-        stderr_handler.setFormatter(
-            logging.Formatter(
-                "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-                datefmt="%m/%d/%Y %I:%M:%S",
-            )
-        )
+        stderr_handler.setFormatter(JsonFormatter())
         logging.getLogger().addHandler(stderr_handler)
 
     LOGGER.info("Posture & Exposure Report Mailer, Version : %s", __version__)
