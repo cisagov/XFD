@@ -2,9 +2,19 @@
 
 WAS can provision a dedicated sending role, SES configuration set, event
 destination and encrypted Standard SNS topic through the XFD Terraform root.
-The default is **disabled**, including for an existing WAS reporting host.
-Enabling SES connects the workload policy directly to the XFD sending role.
-Terraform does not update the running mailer's environment.
+XFD provisioning is **disabled by default**. Keep the existing external
+role in use until the bounce project is complete and cutover is approved.
+
+| Setting | Phase 1 — Provision XFD | Phase 2 — Switch WAS |
+| --- | --- | --- |
+| `was_ses.enabled` | Set to true after provisioning approval | Keep true |
+| `was_reporting_ses_role_arn` (instance policy) | Keep the current external ARN | Set to the XFD `was_ses_sender_role_arn` output |
+| `WAS_SES_ROLE_ARN` (mailer) | Keep the same external ARN | Set to the same XFD ARN |
+| Report configuration set | Leave live sends unchanged | Pass `was_ses_configuration_set_name` on sends and retries |
+
+The instance policy follows the reporting host. Enabling XFD provisioning
+leaves that policy's target unchanged. Terraform does not update the running
+mailer's environment.
 The approved SES identity, DNS verification, subscriptions, application
 integration and live validation are separate operational steps.
 
@@ -40,29 +50,33 @@ owner should run real plans and applies.
 The approved infrastructure target is the XFD commercial account
 `957221700844` in `us-east-1`. Record the stage, verified identity, operators
 and approval in the deployment record. The example sender is fictional.
-Keep the feature disabled until the actual sender and cutover are approved.
+Keep provisioning disabled until the sender and Phase 1 access are approved.
+Approve the live cutover separately.
 
 ```hcl
 was_ses = {
   enabled             = true
   account_id          = "957221700844"
-  use_domain_identity = true
+  use_domain_identity = false
 }
 was_reporting_ses_email_source = "reports@example.org"
 ```
 
 - **Infrastructure owner** verifies the workload account, `aws_partition = "aws"`,
   `aws_region = "us-east-1"`, `is_dmz = true` and `create_was_reporting_instance = true`.
-  The sender and workload grant share these conditions. The `aws.was_ses`
-  provider also restricts the deployment credentials to the XFD account.
+  The `aws.was_ses` provider restricts deployment credentials to the XFD
+  account when enabled. The existing instance policy depends only on the
+  reporting host and retains its configured target.
   Stop if the outputs are absent or the plan targets a different environment.
   Verify permissions boundaries, organization policies and resource ownership.
-- **Identity owner** checks SES v2 `GetEmailIdentity` for
-  `VerifiedForSendingStatus` and `GetAccount` for `SendingEnabled`,
-  `ProductionAccessEnabled` and sufficient quota in that Region. Verify the
-  exact sender and authentication requirements. Use `use_domain_identity = false`
-  for a verified email address or `true` for its exact verified domain.
-  Both restrict the From address. A repository default is not proof of approval.
+- **Identity owner** checks SES v2 `GetEmailIdentity` for the exact sender in
+  XFD `us-east-1`. Confirm the email address is explicitly verified and
+  `VerifiedForSendingStatus` is true. [SES identity requirements](https://docs.aws.amazon.com/ses/latest/dg/creating-identities.html)
+  classify configuration sets as advanced sending. Inherited domain
+  verification alone is insufficient. Use `use_domain_identity = false` to
+  scope the grant to the verified address. Check `GetAccount` for
+  `SendingEnabled`, `ProductionAccessEnabled` and sufficient quota before
+  switching customer traffic.
 - **Notification owner** approves the dedicated topic and key. The stack
   manages the entire topic policy. Stop if a pre-existing topic is required.
   Arrange an encrypted test subscription with access and retention controls
@@ -70,30 +84,23 @@ was_reporting_ses_email_source = "reports@example.org"
 - **Workload owner** confirms the exact reporting instance role. Creating the
   new role grants direct trust to that role. In the same account that trust
   can permit assumption immediately, even before the caller policy changes.
-  Approve that access before provisioning. Review the actual runtime settings
-  and retain the last approved XFD configuration for rollback.
+  Approve that access before provisioning. Record the active external role ARN,
+  sender, Region and mailer version in the restricted deployment record for
+  rollback. Keep the external sending path available through cutover validation.
 
 ## Deployment by the authorized owner
 
-This deployment is intentionally split into two phases. Phase 1 (this PR)
-provisions the new XFD-owned infrastructure without touching the running mailer.
-Phase 2 (the bounce project) performs the cutover once mailer integration is
-validated.
-
-### Phase 1 — Provision new infrastructure (this PR)
+### Phase 1 — Provision XFD alongside the existing sender
 
 1. Review the existing XFD state and select the matching backend and variable
    file. The infrastructure workflow uses `stage-cd.tfvars` for staging and
    applies on `develop`. The Makefile default points at a different environment.
-   Enable SES by setting `was_ses = { enabled = true, account_id = "957221700844",
-   use_domain_identity = true }` in the target variable file. Verify the
-   identity and region match the verified sender.
-2. Review the enabled plan. Expect seven new messaging resources. The existing
-   workload caller policy (`was_reporting_ses_assume_role`) must show an
-   in-place update only if it already exists; it continues to target
-   `was_reporting_ses_role_arn` (the current external role). Stop on
-   replacements, deletions of the caller policy, or unrelated changes. Email
-   delivery is unaffected by this apply — the mailer still uses the external role.
+   Confirm the existing `was_reporting_ses_assume_role` policy and the running
+   mailer's `WAS_SES_ROLE_ARN` both target the approved external role.
+2. Use the example above with the verified sender and identity type. For the
+   existing host, expect seven new resources and **no changes** to the caller
+   policy. Stop if the plan changes the instance, caller policy or unrelated
+   resources. Leave `was_reporting_ses_role_arn` and the runtime settings alone.
 3. Apply and record the Terraform outputs `was_ses_region`,
    `was_ses_email_identity_arn`, `was_ses_sender_email`,
    `was_ses_configuration_set_name`, `was_ses_events_topic_arn` and
@@ -102,13 +109,19 @@ validated.
    and configuration set, denies insecure transport and uses the dedicated
    rotating key. Confirm the event destination is enabled.
 
-### Phase 2 — Cutover (bounce project)
+### Phase 2 — Switch WAS after the bounce project is complete
 
-5. Update `was_reporting_ses_role_arn` in the target variable file to the
-   `was_ses_sender_role_arn` output from Phase 1. Update `WAS_SES_ROLE_ARN`
-   in the runtime environment to the same value. Add `ConfigurationSetName`
-   to the `send_raw_email` call in the mailer. Test using the approved workload
-   and a synthetic message before resuming customer traffic.
+1. Confirm the mailer passes `was_ses_configuration_set_name` as
+   `ConfigurationSetName` on report sends and retries. Verify internal mail
+   behavior, recipient authorization, the approved subscriber and backend
+   readiness. Obtain cutover approval.
+2. Pause sending. Review and apply the change to `was_reporting_ses_role_arn`
+   using the exact `was_ses_sender_role_arn` output from Phase 1. Expect an
+   in-place change to the existing caller policy. Keep XFD provisioning enabled.
+3. Set `WAS_SES_ROLE_ARN` to the same ARN and `WAS_EMAIL_SOURCE` to
+   `was_ses_sender_email`. Verify the client Region matches `was_ses_region`.
+   Start the updated mailer with these settings and complete the synthetic
+   checks below before resuming customer traffic.
 
 ## Validation record
 
@@ -134,14 +147,21 @@ access or resend customer mail to diagnose a missing event.
 
 ## Rollback
 
-Pause sending and reconcile accepted message IDs before any retry. Preserve
-the subscriber, evidence, topic and key for in-flight events and retention.
-Restore the last approved XFD infrastructure and matching runtime settings
-through a reviewed plan. If this is the first deployment, keep mail paused
-until the infrastructure owner repairs the XFD path. Verify with synthetic
-content before resuming. Disabling SES or the reporting host requests
-destruction of the caller grant, topic and key. Their destruction guards
-require a separate decommissioning review.
+**Phase 1.** Stop the rollout and verify the existing policy and mailer still
+use the external role. Resolve provisioning issues before scheduling cutover.
+
+**Phase 2.** Pause sending and reconcile accepted message IDs before any
+retry. Confirm the previous external role is still approved and available.
+Restore its ARN in `was_reporting_ses_role_arn` through a reviewed plan and
+in `WAS_SES_ROLE_ARN` at runtime. Restore the previous sender, Region and
+mailer configuration, including the previous configuration set behavior.
+Keep sending paused until a synthetic message succeeds through the restored path.
+
+Preserve the subscriber, evidence, topic and key for in-flight events.
+Turning off `was_ses.enabled` requests removal of the XFD resources and leaves
+the caller policy targeting its configured ARN. The topic and key have
+`prevent_destroy` guards. Disabling the reporting host also requests removal
+of its caller policy. Review decommissioning separately.
 
 ## References
 

@@ -441,17 +441,19 @@ trust the EC2 role, and the sending role must permit `ses:SendRawEmail` for the
 approved sender identity. Role-assumption failures fail delivery without
 falling back to the EC2 role for SES.
 
-When enabled, `infrastructure/was-ses.tf` provisions the XFD sending role
-in account `957221700844` in `us-east-1`. The instance policy in
-`infrastructure/was-reporting.tf` references that role directly. Provisioning
-is disabled by default. Review the [WAS SES cutover](docs/ses-sending-and-events.md)
-before applying changes to a host with an existing mail policy.
+Keep using the existing external SES role for reports and tracker digests
+until the bounce project is complete and the cutover is approved. On EC2,
+set `WAS_SES_ROLE_ARN` in `.env` to the active role specified by Terraform's
+`was_reporting_ses_role_arn`. Keep the approved `WAS_EMAIL_SOURCE` and
+`AWS_DEFAULT_REGION=us-east-1`. Do not leave the role ARN blank or use a
+named profile.
 
-On EC2, replace the placeholder in `.env` with the exact value of
-`terraform output -raw was_ses_sender_role_arn` from the approved XFD deployment.
-Set `WAS_EMAIL_SOURCE` to `was_ses_sender_email` from the same deployment and
-retain `AWS_DEFAULT_REGION=us-east-1`. Keep sending paused if the outputs are
-unavailable. Do not leave the role ARN blank or use a named profile.
+`was_ses.enabled` defaults to false. Enabling it provisions the XFD sending
+role and event resources in account `957221700844` in `us-east-1` alongside
+the existing sender. Leave the instance policy and mailer settings unchanged
+during provisioning. Use the new `was_ses_sender_role_arn` output for live
+mail only at the [WAS SES cutover](docs/ses-sending-and-events.md).
+
 After pulling code updates, run `make build` before running the mailer or menu.
 Verify the actual report mailer with an approved test recipient; an SES
 message ID indicates acceptance, not confirmed delivery.

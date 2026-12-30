@@ -52,10 +52,12 @@ until an approved separately managed control is verified. The runtime role does
 not receive `s3:DeleteObject`; optional KMS permissions are limited to the exact
 configured key.
 
-The [XFD SES and SNS deployment](ses-sending-and-events.md) gates the sending
-role and the instance's assume-role grant together. It is disabled by default.
-Before enabling mail, set `WAS_SES_ROLE_ARN` from the deployment's
-`was_ses_sender_role_arn` output and verify the approved sender.
+The reporting instance retains its permission to assume the active external
+SES role while the [XFD SES and SNS deployment](ses-sending-and-events.md)
+provisions a second role. Provisioning is disabled by default. Keep
+`WAS_SES_ROLE_ARN` aligned with `was_reporting_ses_role_arn` and preserve the
+current sender. Switch both role settings to `was_ses_sender_role_arn` only
+at the approved cutover after the bounce project is complete.
 
 Because the bucket is external to this Terraform, separately verify its public
 access block, encryption, transport policy, ownership controls, approved

@@ -64,8 +64,8 @@ run "disabled_by_default" {
     error_message = "An enabled WAS host alone must create no new SES resources."
   }
   assert {
-    condition = jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement[0].Resource == var.was_reporting_ses_role_arn
-    error_message = "The active caller policy must remain on the existing sending role until the bounce project cutover."
+    condition     = jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement == var.external_grant
+    error_message = "The reporting host must retain its exact external sender grant when XFD provisioning is disabled."
   }
 }
 
@@ -76,6 +76,12 @@ variables {
   was_reporting_ses_email_source     = "reports@example.org"
   crossfeed_playwright               = "test"
   automated_test_reports_bucket_name = "test"
+  external_grant = [{
+    Sid      = "AssumeExactSesRole"
+    Effect   = "Allow"
+    Action   = "sts:AssumeRole"
+    Resource = "arn:aws:iam::246048611598:role/SesSendEmail-cyber.dhs.gov"
+  }]
   fixture = {
     enabled             = true
     account_id          = "957221700844"
@@ -100,7 +106,7 @@ run "report_sender" {
   }
   assert {
     condition = (
-      jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement[0].Resource == var.was_reporting_ses_role_arn &&
+      jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement == var.external_grant &&
       output.was_ses_sender_role_arn == "arn:aws:iam::957221700844:role/crossfeed-was-ses-sender-test"
     )
     error_message = "Caller policy must still target the existing role; new XFD sender ARN must appear in outputs for the bounce project."
@@ -131,6 +137,36 @@ run "report_sender" {
       output.was_ses_sender_role_arn == aws_iam_role.was_ses_sender[0].arn
     )
     error_message = "The four required event types must reach the dedicated topic in the handoff."
+  }
+}
+
+run "explicit_sender_cutover" {
+  command = plan
+  variables {
+    was_ses                    = merge(var.fixture, { use_domain_identity = false })
+    was_reporting_ses_role_arn = run.report_sender.was_ses_sender_role_arn
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement == [{
+      Sid      = "AssumeExactSesRole"
+      Effect   = "Allow"
+      Action   = "sts:AssumeRole"
+      Resource = aws_iam_role.was_ses_sender[0].arn
+    }]
+    error_message = "An explicit cutover must replace the external grant with only the XFD sender grant."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.was_ses_sender_send[0].policy).Statement == [{
+      Sid    = "SendRawEmailViaIdentity"
+      Effect = "Allow"
+      Action = "ses:SendRawEmail"
+      Resource = [
+        "arn:aws:ses:us-east-1:957221700844:identity/reports@example.org",
+        aws_ses_configuration_set.was_reporting[0].arn,
+      ]
+      Condition = { StringEquals = { "ses:FromAddress" = "reports@example.org" } }
+    }]
+    error_message = "The address-scoped sender must authorize only the exact mailbox and WAS configuration set."
   }
 }
 
@@ -265,6 +301,22 @@ run "reject_invalid_account" {
     was_ses = merge(var.fixture, { account_id = "11111111111*" })
   }
   expect_failures = [var.was_ses]
+}
+
+run "reject_wildcard_sending_role" {
+  command = plan
+  variables {
+    was_reporting_ses_role_arn = "arn:aws:iam::957221700844:role/crossfeed-was-*"
+  }
+  expect_failures = [var.was_reporting_ses_role_arn]
+}
+
+run "reject_malformed_sending_role" {
+  command = plan
+  variables {
+    was_reporting_ses_role_arn = "arn:aws:iam::957221700844:user/test"
+  }
+  expect_failures = [var.was_reporting_ses_role_arn]
 }
 
 run "reject_wildcard_sender" {

@@ -54,7 +54,7 @@ output "was_reporting_private_ip" {
 }
 
 output "was_ses_sender_role_arn" {
-  description = "XFD sending role granted to WAS. Set WAS_SES_ROLE_ARN to this output after provisioning."
+  description = "XFD sending role ARN. Use it for was_reporting_ses_role_arn and WAS_SES_ROLE_ARN only at the approved bounce project cutover."
   value       = local.create_was_ses ? aws_iam_role.was_ses_sender[0].arn : null
 }
 

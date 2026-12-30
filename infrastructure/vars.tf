@@ -1018,7 +1018,7 @@ variable "was_reporting_ses_role_arn" {
 }
 
 variable "was_ses" {
-  description = "Opt into the XFD WAS sending role and its matching workload grant in us-east-1."
+  description = "Provision the XFD WAS sending role and event resources in us-east-1. The existing workload policy continues to use was_reporting_ses_role_arn."
   type = object({
     enabled             = bool
     account_id          = string
