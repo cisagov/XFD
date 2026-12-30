@@ -54,23 +54,33 @@ output "was_reporting_private_ip" {
 }
 
 output "was_ses_sender_role_arn" {
-  description = "ARN of the IAM role WAS assumes to send report emails via SES. Set WAS_SES_ROLE_ARN in .env to this value."
-  value       = try(aws_iam_role.was_ses_sender[0].arn, null)
+  description = "Candidate role ARN for the separately approved WAS caller policy and runtime cutover."
+  value       = local.create_was_ses ? aws_iam_role.was_ses_sender[0].arn : null
 }
 
 output "was_ses_configuration_set_name" {
-  description = "Name of the WAS SES configuration set. Set WAS_SES_CONFIGURATION_SET_NAME in .env to this value."
-  value       = try(aws_ses_configuration_set.was_reporting[0].name, null)
+  description = "ConfigurationSetName for WAS report sends after mailer integration."
+  value       = local.create_was_ses ? aws_ses_configuration_set.was_reporting[0].name : null
 }
 
 output "was_ses_events_topic_arn" {
-  description = "ARN of the SNS topic receiving WAS SES delivery events (Send, Delivery, Bounce, Complaint, Reject)."
-  value       = try(aws_sns_topic.was_ses_events[0].arn, null)
+  description = "Encrypted SNS topic for WAS Delivery, Bounce, Complaint and Reject events."
+  value       = local.create_was_ses ? aws_sns_topic.was_ses_events[0].arn : null
 }
 
 output "was_ses_email_identity_arn" {
-  description = "ARN of the SES email identity used as the WAS report sender."
-  value       = local.create_was_ses ? "arn:${var.aws_partition}:ses:${var.aws_region}:${data.aws_caller_identity.current.account_id}:identity/${var.was_reporting_ses_email_source}" : null
+  description = "Existing verified SES address or domain identity selected for WAS."
+  value       = local.create_was_ses ? local.was_ses_identity_arn : null
+}
+
+output "was_ses_region" {
+  description = "AWS Region for WAS SES and SNS."
+  value       = local.create_was_ses ? var.aws_region : null
+}
+
+output "was_ses_sender_email" {
+  description = "Exact From address authorized by the new sending role."
+  value       = local.create_was_ses ? var.was_reporting_ses_email_source : null
 }
 
 output "techops_reports_producer_iam_policy_json" {

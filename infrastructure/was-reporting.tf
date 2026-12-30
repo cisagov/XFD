@@ -108,7 +108,7 @@ resource "aws_iam_role_policy" "was_reporting_ses_assume_role" {
         Sid      = "AssumeExactSesRole"
         Effect   = "Allow"
         Action   = "sts:AssumeRole"
-        Resource = aws_iam_role.was_ses_sender[0].arn
+        Resource = var.was_reporting_ses_role_arn
       }
     ]
   })
@@ -179,7 +179,5 @@ resource "aws_instance" "was_reporting" {
     aws_iam_role_policy_attachment.was_reporting_ssm_core,
     aws_iam_role_policy.was_reporting_s3_reports,
     aws_iam_role_policy.was_reporting_ses_assume_role,
-    aws_iam_role.was_ses_sender,
-    aws_iam_role_policy.was_ses_sender_send,
   ]
 }

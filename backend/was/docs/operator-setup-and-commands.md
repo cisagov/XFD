@@ -46,12 +46,14 @@ enable shell tracing while handling credentials.
 The repository Terraform creates the WAS EC2 instance, instance profile, SSM
 core attachment, exact SES assume-role permission, and object
 permissions for `was_reports/*` and `capacity/*` in an existing bucket. It does
-not create the database, report bucket, SES sending role or trust policy,
+not create the database, report bucket, current external SES role or trust policy,
 secrets, repository checkout, application image, cleanup timer, central log
 forwarding, or `tmux`. Treat each missing prerequisite as a deployment blocker
 until an approved separately managed control is verified. The runtime role does
 not receive `s3:DeleteObject`; optional KMS permissions are limited to the exact
-configured key.
+configured key. The [optional SES and SNS deployment](ses-sending-and-events.md)
+provisions a separate sending role. Keep the existing runtime role ARN until
+the approved cutover.
 Because the bucket is external to this Terraform, separately verify its public
 access block, encryption, transport policy, ownership controls, approved
 versioning, lifecycle, retention, and logging configuration before live use.

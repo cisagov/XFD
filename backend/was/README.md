@@ -440,13 +440,18 @@ The EC2 role must allow `sts:AssumeRole` on the sending role, that role must
 trust the EC2 role, and the sending role must permit `ses:SendRawEmail` for the
 approved sender identity. Role-assumption failures fail delivery without
 falling back to the EC2 role for SES.
-Both the sending role and the instance's `sts:AssumeRole` permission are managed
-by `infrastructure/was-ses.tf` and `infrastructure/was-reporting.tf`. Obtain
-`WAS_SES_ROLE_ARN` from `terraform output was_ses_sender_role_arn` after apply.
-No external role or trust policy management is required.
 
-On EC2, replace the unused `WAS_SES_PROFILE` entry in `.env` with the
-`WAS_SES_ROLE_ARN` entry above, retain `AWS_DEFAULT_REGION=us-east-1`, and set
+`infrastructure/was-reporting.tf` grants the instance permission to assume
+`was_reporting_ses_role_arn`. The current external role owner manages its trust.
+The optional `infrastructure/was-ses.tf` creates a separate sending role,
+trust policy and event destination. It is disabled by default.
+After approved provisioning, the deployment owner can retrieve the new ARN
+with `terraform output -raw was_ses_sender_role_arn` from the matching state.
+Keep the current role until the [WAS SES cutover](docs/ses-sending-and-events.md)
+updates the instance policy and runtime together.
+
+On EC2, replace the unused `WAS_SES_PROFILE` entry in `.env` with
+`WAS_SES_ROLE_ARN` set to the active role ARN, retain `AWS_DEFAULT_REGION=us-east-1`, and set
 `WAS_EMAIL_SOURCE` to your approved sender. Leave the role ARN blank only
 when intentionally using default credentials for direct SES delivery.
 After pulling code updates, run `make build` before running the mailer or menu.

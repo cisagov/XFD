@@ -1,20 +1,30 @@
-# WAS SES infrastructure: sending role, configuration set, dedicated SNS topic
-# for delivery events, and event destination wiring. All resources are gated on
-# local.create_was_reporting_instance so they coexist with the EC2 instance and
-# its IAM role in was-reporting.tf.
-
-locals {
-  create_was_ses = local.create_was_reporting_instance
+# Use the deployment Region and refuse credentials for a different account.
+# The existing workload stays on was_reporting_ses_role_arn until cutover.
+provider "aws" {
+  alias               = "was_ses"
+  region              = var.aws_region
+  allowed_account_ids = var.was_ses.enabled ? [var.was_ses.account_id] : null
 }
 
-# ---------------------------------------------------------------------------
-# SES sending role
-# WAS assumes this role to call ses:SendRawEmail through the approved sender
-# identity. The trust policy is scoped to the EC2 instance role only.
-# ---------------------------------------------------------------------------
+locals {
+  create_was_ses = var.was_ses.enabled && local.create_was_reporting_instance
+  was_ses_tags = {
+    Project = var.project
+    Stage   = var.stage
+    Owner   = "Crossfeed managed resource"
+  }
+  was_ses_identity     = var.was_ses.use_domain_identity ? split("@", var.was_reporting_ses_email_source)[1] : var.was_reporting_ses_email_source
+  was_ses_identity_arn = "arn:${var.aws_partition}:ses:${var.aws_region}:${var.was_ses.account_id}:identity/${local.was_ses_identity}"
+
+  # The KMS policy needs the topic ARN before the encrypted topic exists.
+  was_ses_topic_name = "was-ses-events-${var.stage}"
+  was_ses_topic_arn  = "arn:${var.aws_partition}:sns:${var.aws_region}:${var.was_ses.account_id}:${local.was_ses_topic_name}"
+}
+
 resource "aws_iam_role" "was_ses_sender" {
-  count = local.create_was_ses ? 1 : 0
-  name  = "crossfeed-was-ses-sender-${var.stage}"
+  provider = aws.was_ses
+  count    = local.create_was_ses ? 1 : 0
+  name     = "crossfeed-was-ses-sender-${var.stage}"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -30,125 +40,171 @@ resource "aws_iam_role" "was_ses_sender" {
     ]
   })
 
-  tags = {
-    Project = var.project
-    Stage   = var.stage
-    Owner   = "Crossfeed managed resource"
-  }
+  tags = local.was_ses_tags
 }
 
 resource "aws_iam_role_policy" "was_ses_sender_send" {
-  count = local.create_was_ses ? 1 : 0
-  name  = "crossfeed-was-ses-sender-${var.stage}-send"
-  role  = aws_iam_role.was_ses_sender[0].id
+  provider = aws.was_ses
+  count    = local.create_was_ses ? 1 : 0
+  name     = "crossfeed-was-ses-sender-${var.stage}-send"
+  role     = aws_iam_role.was_ses_sender[0].id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid    = "SendRawEmailViaIdentity"
+      Effect = "Allow"
+      Action = "ses:SendRawEmail"
+      Resource = [
+        local.was_ses_identity_arn,
+        aws_ses_configuration_set.was_reporting[0].arn,
+      ]
+      Condition = { StringEquals = { "ses:FromAddress" = var.was_reporting_ses_email_source } }
+    }]
+  })
+}
+
+resource "aws_ses_configuration_set" "was_reporting" {
+  provider        = aws.was_ses
+  count           = local.create_was_ses ? 1 : 0
+  name            = "was-reporting-${var.stage}"
+  sending_enabled = true
+}
+
+resource "aws_kms_key" "was_ses_events" {
+  provider                = aws.was_ses
+  count                   = local.create_was_ses ? 1 : 0
+  description             = "WAS SES delivery events for ${var.stage}"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
+  tags                    = local.was_ses_tags
+
+  # In a KMS key policy "*" identifies this key. Delegate management via
+  # account IAM without granting the workload access to message data.
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "DelegateKeyAdministration"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${var.aws_partition}:iam::${var.was_ses.account_id}:root" }
+        Action = [
+          "kms:CancelKeyDeletion",
+          "kms:DescribeKey",
+          "kms:DisableKey",
+          "kms:DisableKeyRotation",
+          "kms:EnableKey",
+          "kms:EnableKeyRotation",
+          "kms:GetKeyPolicy",
+          "kms:GetKeyRotationStatus",
+          "kms:ListResourceTags",
+          "kms:PutKeyPolicy",
+          "kms:ScheduleKeyDeletion",
+          "kms:TagResource",
+          "kms:UntagResource",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid       = "AllowSesForWasTopic"
+        Effect    = "Allow"
+        Principal = { Service = "ses.amazonaws.com" }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey*"]
+        Resource  = "*"
+        Condition = {
+          StringEquals = {
+            "aws:SourceAccount"                      = var.was_ses.account_id
+            "kms:EncryptionContext:aws:sns:topicArn" = local.was_ses_topic_arn
+          }
+          ArnEquals = { "aws:SourceArn" = aws_ses_configuration_set.was_reporting[0].arn }
+        }
+      },
+      {
+        Sid       = "AllowSnsForWasTopic"
+        Effect    = "Allow"
+        Principal = { Service = "sns.amazonaws.com" }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
+        Resource  = "*"
+        Condition = {
+          StringEquals = { "kms:EncryptionContext:aws:sns:topicArn" = local.was_ses_topic_arn }
+          ArnEquals    = { "aws:SourceArn" = local.was_ses_topic_arn }
+        }
+      }
+    ]
+  })
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_sns_topic" "was_ses_events" {
+  provider          = aws.was_ses
+  count             = local.create_was_ses ? 1 : 0
+  name              = local.was_ses_topic_name
+  fifo_topic        = false
+  kms_master_key_id = aws_kms_key.was_ses_events[0].arn
+  tags              = local.was_ses_tags
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_sns_topic_policy" "was_ses_events" {
+  provider = aws.was_ses
+  count    = local.create_was_ses ? 1 : 0
+  arn      = aws_sns_topic.was_ses_events[0].arn
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
-        Sid    = "SendRawEmailViaIdentity"
-        Effect = "Allow"
-        Action = "ses:SendRawEmail"
-        Resource = "arn:${var.aws_partition}:ses:${var.aws_region}:${data.aws_caller_identity.current.account_id}:identity/${var.was_reporting_ses_email_source}"
+        Sid       = "AllowSesPublish"
+        Effect    = "Allow"
+        Principal = { Service = "ses.amazonaws.com" }
+        Action    = "sns:Publish"
+        Resource  = aws_sns_topic.was_ses_events[0].arn
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = var.was_ses.account_id }
+          ArnEquals    = { "aws:SourceArn" = aws_ses_configuration_set.was_reporting[0].arn }
+        }
+      },
+      {
+        # Block direct publishes even from same-account identities with SNS grants.
+        Sid       = "DenyOtherSources"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "sns:Publish"
+        Resource  = aws_sns_topic.was_ses_events[0].arn
+        Condition = {
+          ArnNotEquals = { "aws:SourceArn" = aws_ses_configuration_set.was_reporting[0].arn }
+        }
+      },
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "sns:*"
+        Resource  = aws_sns_topic.was_ses_events[0].arn
+        Condition = { Bool = { "aws:SecureTransport" = "false" } }
       }
     ]
   })
 }
 
-# ---------------------------------------------------------------------------
-# SES configuration set
-# A dedicated configuration set for WAS report delivery. The mailer must pass
-# this name in every SendRawEmail call via WAS_SES_CONFIGURATION_SET_NAME.
-# ---------------------------------------------------------------------------
-resource "aws_ses_configuration_set" "was_reporting" {
-  count = local.create_was_ses ? 1 : 0
-  name  = "was-reporting-${var.stage}"
-}
-
-# ---------------------------------------------------------------------------
-# SNS topic for WAS SES delivery events
-# Encrypted with the AWS-managed SNS key (alias/aws/sns) so SES can publish
-# natively without additional KMS key policy statements.
-# ---------------------------------------------------------------------------
-resource "aws_sns_topic" "was_ses_events" {
-  count             = local.create_was_ses ? 1 : 0
-  name              = "was-ses-events-${var.stage}"
-  kms_master_key_id = "alias/aws/sns"
-
-  tags = {
-    Project = var.project
-    Stage   = var.stage
-    Owner   = "Crossfeed managed resource"
-  }
-}
-
-data "aws_iam_policy_document" "was_ses_events_topic_policy" {
-  count = local.create_was_ses ? 1 : 0
-
-  statement {
-    sid     = "AllowSesPublish"
-    effect  = "Allow"
-    actions = ["sns:Publish"]
-
-    principals {
-      type        = "Service"
-      identifiers = ["ses.amazonaws.com"]
-    }
-
-    resources = [aws_sns_topic.was_ses_events[0].arn]
-
-    # Scope to this account to prevent confused-deputy attacks.
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [data.aws_caller_identity.current.account_id]
-    }
-
-    # Scope to the WAS configuration set so only WAS delivery events publish here.
-    condition {
-      test     = "ArnLike"
-      variable = "aws:SourceArn"
-      values = [
-        "arn:${var.aws_partition}:ses:${var.aws_region}:${data.aws_caller_identity.current.account_id}:configuration-set/${aws_ses_configuration_set.was_reporting[0].name}",
-      ]
-    }
-  }
-}
-
-resource "aws_sns_topic_policy" "was_ses_events" {
-  count  = local.create_was_ses ? 1 : 0
-  arn    = aws_sns_topic.was_ses_events[0].arn
-  policy = data.aws_iam_policy_document.was_ses_events_topic_policy[0].json
-}
-
-# ---------------------------------------------------------------------------
-# SES event destination: configuration set → SNS topic
-# Publishes Send, Delivery, Bounce, Complaint, and Reject events. Send is
-# included alongside the ticket-required four to provide full lifecycle
-# visibility from initial dispatch through final delivery outcome.
-# ---------------------------------------------------------------------------
 resource "aws_ses_event_destination" "was_reporting_sns" {
+  provider               = aws.was_ses
   count                  = local.create_was_ses ? 1 : 0
   name                   = "was-reporting-${var.stage}-sns"
   configuration_set_name = aws_ses_configuration_set.was_reporting[0].name
   enabled                = true
 
-  matching_types = ["send", "delivery", "bounce", "complaint", "reject"]
+  matching_types = ["bounce", "complaint", "delivery", "reject"]
 
   sns_destination {
     topic_arn = aws_sns_topic.was_ses_events[0].arn
   }
-}
 
-# ---------------------------------------------------------------------------
-# Optional email subscription for WAS SES delivery events
-# Set was_ses_events_subscription_email to receive bounce and complaint
-# notifications at a monitored address. No subscription is created when the
-# variable is left at its default empty string.
-# ---------------------------------------------------------------------------
-resource "aws_sns_topic_subscription" "was_ses_events_email" {
-  count     = local.create_was_ses && var.was_ses_events_subscription_email != "" ? 1 : 0
-  topic_arn = aws_sns_topic.was_ses_events[0].arn
-  protocol  = "email"
-  endpoint  = var.was_ses_events_subscription_email
+  depends_on = [aws_sns_topic_policy.was_ses_events]
 }
