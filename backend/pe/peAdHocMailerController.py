@@ -230,7 +230,10 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
         }
     test_emails = test_emails_raw or ""
 
-    orgs_arg = _resolve_orgs_arg(orgs)
+    try:
+        orgs_arg = _resolve_orgs_arg(orgs)
+    except ValueError as exc:
+        return {"statusCode": 400, "body": json.dumps({"error": str(exc)})}
 
     if local:
         container_name = start_local_docker_ad_hoc_task(
