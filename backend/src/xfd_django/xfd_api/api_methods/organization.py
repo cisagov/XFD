@@ -283,8 +283,8 @@ def get_organization(organization_id, current_user):
 # GET: /organizations/state/{state}
 def get_by_state(state, current_user):
     """List organizations with specific state."""
-    # Check if the current user is a regional admin
-    if not is_regional_admin(current_user):
+    # Check if the current user is a regional admin or global view admin
+    if not (is_regional_admin(current_user) or is_global_view_admin(current_user)):
         raise HTTPException(status_code=403, detail="Unauthorized")
 
     # Fetch organizations based on the provided state
