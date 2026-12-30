@@ -53,6 +53,26 @@ output "was_reporting_private_ip" {
   value       = try(aws_instance.was_reporting[0].private_ip, null)
 }
 
+output "was_ses_sender_role_arn" {
+  description = "ARN of the IAM role WAS assumes to send report emails via SES. Set WAS_SES_ROLE_ARN in .env to this value."
+  value       = try(aws_iam_role.was_ses_sender[0].arn, null)
+}
+
+output "was_ses_configuration_set_name" {
+  description = "Name of the WAS SES configuration set. Set WAS_SES_CONFIGURATION_SET_NAME in .env to this value."
+  value       = try(aws_ses_configuration_set.was_reporting[0].name, null)
+}
+
+output "was_ses_events_topic_arn" {
+  description = "ARN of the SNS topic receiving WAS SES delivery events (Send, Delivery, Bounce, Complaint, Reject)."
+  value       = try(aws_sns_topic.was_ses_events[0].arn, null)
+}
+
+output "was_ses_email_identity_arn" {
+  description = "ARN of the SES email identity used as the WAS report sender."
+  value       = local.create_was_ses ? "arn:${var.aws_partition}:ses:${var.aws_region}:${data.aws_caller_identity.current.account_id}:identity/${var.was_reporting_ses_email_source}" : null
+}
+
 output "techops_reports_producer_iam_policy_json" {
   description = "Identity policy for the external producer-role owners to review and attach."
   value = var.techops_reports.enabled ? jsonencode({
