@@ -75,32 +75,40 @@ was_reporting_ses_email_source = "reports@example.org"
 
 ## Deployment by the authorized owner
 
+This deployment is intentionally split into two phases. Phase 1 (this PR)
+provisions the new XFD-owned infrastructure without touching the running mailer.
+Phase 2 (the bounce project) performs the cutover once mailer integration is
+validated.
+
+### Phase 1 — Provision new infrastructure (this PR)
+
 1. Review the existing XFD state and select the matching backend and variable
    file. The infrastructure workflow uses `stage-cd.tfvars` for staging and
    applies on `develop`. The Makefile default points at a different environment.
-   With SES disabled, a fresh deployment creates no sender or caller grant.
-   If the caller policy already exists in state, `prevent_destroy` blocks a
-   plan that would remove it. Stop and coordinate the approved migration.
-   Do not bypass the guard or remove the policy from state.
-2. Review the enabled plan. Expect seven messaging resources plus creation
-   or in-place update of the existing workload grant. Verify that its only
-   target is the managed `crossfeed-was-ses-sender-<stage>` role. Stop on
-   replacements or unrelated changes. Pause sending before the approved apply
-   because the grant changes in the same operation. Record the Terraform
-   outputs `was_ses_region`, `was_ses_email_identity_arn`, `was_ses_sender_email`,
+   Enable SES by setting `was_ses = { enabled = true, account_id = "957221700844",
+   use_domain_identity = true }` in the target variable file. Verify the
+   identity and region match the verified sender.
+2. Review the enabled plan. Expect seven new messaging resources. The existing
+   workload caller policy (`was_reporting_ses_assume_role`) must show an
+   in-place update only if it already exists; it continues to target
+   `was_reporting_ses_role_arn` (the current external role). Stop on
+   replacements, deletions of the caller policy, or unrelated changes. Email
+   delivery is unaffected by this apply — the mailer still uses the external role.
+3. Apply and record the Terraform outputs `was_ses_region`,
+   `was_ses_email_identity_arn`, `was_ses_sender_email`,
    `was_ses_configuration_set_name`, `was_ses_events_topic_arn` and
-   `was_ses_sender_role_arn`. Give these values to the backend owner.
-3. Verify the topic policy restricts publishing to the approved SES account
+   `was_ses_sender_role_arn`. Give these values to the bounce project owner.
+4. Verify the topic policy restricts publishing to the approved SES account
    and configuration set, denies insecure transport and uses the dedicated
-   rotating key. Confirm the live subscription and event destination.
-4. Set `WAS_SES_ROLE_ARN` to the exact `was_ses_sender_role_arn` output and
-   `WAS_EMAIL_SOURCE` to `was_ses_sender_email`. Verify the client Region
-   matches `was_ses_region`. There is no role ARN input to Terraform.
-5. Test using the approved workload and a synthetic message with the XFD
-   role and explicit `ConfigurationSetName`. IAM scoping alone does not require
-   the caller to include the configuration set. The current WAS mailer does
-   not supply it. Do not switch customer traffic until the mailer owner has
-   validated report sends, retries and internal mail behavior.
+   rotating key. Confirm the event destination is enabled.
+
+### Phase 2 — Cutover (bounce project)
+
+5. Update `was_reporting_ses_role_arn` in the target variable file to the
+   `was_ses_sender_role_arn` output from Phase 1. Update `WAS_SES_ROLE_ARN`
+   in the runtime environment to the same value. Add `ConfigurationSetName`
+   to the `send_raw_email` call in the mailer. Test using the approved workload
+   and a synthetic message before resuming customer traffic.
 
 ## Validation record
 

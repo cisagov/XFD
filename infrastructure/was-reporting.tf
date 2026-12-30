@@ -97,10 +97,13 @@ resource "aws_iam_role_policy" "was_reporting_s3_reports" {
 }
 
 resource "aws_iam_role_policy" "was_reporting_ses_assume_role" {
-  count = local.create_was_ses ? 1 : 0
+  count = local.create_was_reporting_instance ? 1 : 0
   name  = "crossfeed-was-reporting-${var.stage}-ses-assume-role"
   role  = aws_iam_role.was_reporting[0].id
 
+  # Points to the active sending role. The bounce project cutover will update
+  # this to the XFD-managed was_ses_sender_role_arn output once the new send
+  # path and mailer integration are validated.
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -108,21 +111,10 @@ resource "aws_iam_role_policy" "was_reporting_ses_assume_role" {
         Sid      = "AssumeExactSesRole"
         Effect   = "Allow"
         Action   = "sts:AssumeRole"
-        Resource = aws_iam_role.was_ses_sender[0].arn
+        Resource = var.was_reporting_ses_role_arn
       }
     ]
   })
-
-  # Update the existing policy in place only after the new send path is ready.
-  depends_on = [
-    aws_iam_role_policy.was_ses_sender_send,
-    aws_ses_event_destination.was_reporting_sns,
-  ]
-
-  # A disabled plan must not silently revoke a policy already in state.
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 # DMZ deployments adopt the same current subnet and security group values as

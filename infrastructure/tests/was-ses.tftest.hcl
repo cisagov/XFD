@@ -60,9 +60,12 @@ run "disabled_by_default" {
       output.was_ses_email_identity_arn == null,
       output.was_ses_region == null,
       output.was_ses_sender_email == null,
-      length(aws_iam_role_policy.was_reporting_ses_assume_role) == 0,
     ])
-    error_message = "An enabled WAS host alone must create no SES resources or assume-role grant."
+    error_message = "An enabled WAS host alone must create no new SES resources."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement[0].Resource == var.was_reporting_ses_role_arn
+    error_message = "The active caller policy must remain on the existing sending role until the bounce project cutover."
   }
 }
 
@@ -96,13 +99,11 @@ run "report_sender" {
     error_message = "Trust must be limited to the approved workload role."
   }
   assert {
-    condition = jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement == [{
-      Sid      = "AssumeExactSesRole"
-      Effect   = "Allow"
-      Action   = "sts:AssumeRole"
-      Resource = aws_iam_role.was_ses_sender[0].arn
-    }] && output.was_ses_sender_role_arn == "arn:aws:iam::957221700844:role/crossfeed-was-ses-sender-test"
-    error_message = "The workload must assume only the XFD-managed sender returned to the mailer."
+    condition = (
+      jsondecode(aws_iam_role_policy.was_reporting_ses_assume_role[0].policy).Statement[0].Resource == var.was_reporting_ses_role_arn &&
+      output.was_ses_sender_role_arn == "arn:aws:iam::957221700844:role/crossfeed-was-ses-sender-test"
+    )
+    error_message = "Caller policy must still target the existing role; new XFD sender ARN must appear in outputs for the bounce project."
   }
   assert {
     condition = jsondecode(aws_iam_role_policy.was_ses_sender_send[0].policy).Statement == [{
@@ -219,7 +220,7 @@ run "skip_without_workload" {
   }
   assert {
     condition     = length(aws_iam_role.was_ses_sender) == 0 && length(aws_sns_topic.was_ses_events) == 0 && length(aws_iam_role_policy.was_reporting_ses_assume_role) == 0
-    error_message = "The new sender and topic require the approved reporting workload."
+    error_message = "No WAS reporting instance means no new SES resources and no caller policy."
   }
 }
 
@@ -233,8 +234,8 @@ run "skip_wrong_workload_account" {
     values = { account_id = "222222222222" }
   }
   assert {
-    condition     = length(aws_iam_role.was_ses_sender) == 0 && length(aws_iam_role_policy.was_reporting_ses_assume_role) == 0
-    error_message = "A workload outside the XFD account must not get an SES role or grant."
+    condition     = length(aws_iam_role.was_ses_sender) == 0
+    error_message = "A workload outside the XFD account must not get an XFD SES sender role."
   }
 }
 
@@ -245,8 +246,8 @@ run "skip_wrong_region" {
     aws_region = "us-west-2"
   }
   assert {
-    condition     = length(aws_iam_role.was_ses_sender) == 0 && length(aws_iam_role_policy.was_reporting_ses_assume_role) == 0
-    error_message = "The XFD sender and workload grant must be limited to us-east-1."
+    condition     = length(aws_iam_role.was_ses_sender) == 0
+    error_message = "The XFD sender must be limited to us-east-1."
   }
 }
 
