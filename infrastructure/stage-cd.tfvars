@@ -125,6 +125,13 @@ open_cti_instance_type               = "m5.4xlarge"
 create_was_reporting_instance        = true
 was_reporting_reports_bucket_name    = "cisa-was-reports"
 
+# Provision XFD messaging alongside the active external sender until the bounce project cutover.
+was_ses = {
+  enabled             = true
+  account_id          = "957221700844"
+  use_domain_identity = false
+}
+
 # Enable ME uploads and 14-day retention in this change. The existing bucket
 # policy is preserved below, and no existing lifecycle rules were reported.
 # Bucket ownership is unchanged; analyst roles can be added later.
