@@ -43,7 +43,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Union, cast
 from urllib.parse import urlparse
 
 # Third-Party Libraries
@@ -87,18 +87,26 @@ RETRYABLE_ECS_ERROR_CODES = frozenset(
 )
 
 SCAN_CATALOG = {
-    "db_backup": {"scan": "db_backup", "count": 1},
-    "dnsmonitor": {"scan": "dnsmonitor", "count": 1},
-    "dnstwist": {"scan": "dnstwist", "count": 142},
-    # Default high so unspecified COUNT uses all valid Flare keys (clamped later).
-    "flare_creds": {"scan": "flare_creds", "count": 50},
-    "flare_events": {"scan": "flare_events", "count": 50},
-    "flare_ident_prune": {"scan": "flare_ident_prune", "count": 1},
-    "flare_ident_refresh": {"scan": "flare_ident_refresh", "count": 1},
-    "intelx": {"scan": "intelx", "count": 10},
-    "shodan": {"scan": "shodan", "count": 3, "apiKeys": ""},
-    "shodan_top_cves": {"scan": "shodan_top_cves", "count": 3, "apiKeys": ""},
-    "ip_status_refresh": {"scan": "ip_status_refresh", "count": 1},
+    "db_backup": {"scan": "db_backup", "count": 1, "max_workers": 1},
+    "dnsmonitor": {"scan": "dnsmonitor", "count": 1, "max_workers": 1},
+    "dnstwist": {"scan": "dnstwist", "count": 10, "max_workers": 50},
+    "flare_creds": {"scan": "flare_creds", "count": 2, "max_workers": 4},
+    "flare_events": {"scan": "flare_events", "count": 2, "max_workers": 4},
+    "flare_ident_prune": {"scan": "flare_ident_prune", "count": 1, "max_workers": 1},
+    "flare_ident_refresh": {
+        "scan": "flare_ident_refresh",
+        "count": 1,
+        "max_workers": 1,
+    },
+    "intelx": {"scan": "intelx", "count": 2, "max_workers": 2},
+    "shodan": {"scan": "shodan", "count": 1, "apiKeys": "", "max_workers": 4},
+    "shodan_top_cves": {
+        "scan": "shodan_top_cves",
+        "count": 1,
+        "apiKeys": "",
+        "max_workers": 1,
+    },
+    "ip_status_refresh": {"scan": "ip_status_refresh", "count": 1, "max_workers": 1},
 }
 
 ORG_BATCH_SHORTCUTS = frozenset({"all", "DEMO"})
@@ -668,8 +676,65 @@ def start_workers(
     return start_fargate_tasks(scan_list, worker_keys_by_scan)
 
 
+def get_active_worker_state() -> tuple[dict[str, int], dict[str, set[str]]]:
+    """Get count of active/starting Fargate workers for each scan type, plus keys in use."""
+    # Fargate info
+    ecs = boto3.client("ecs")
+    cluster = os.environ["PE_FARGATE_CLUSTER_NAME"]
+    task_definition = os.environ["PE_FARGATE_TASK_DEFINITION_NAME"]
+    family = task_definition.rsplit("/", 1)[-1].split(":", 1)[0]
+    counts: dict[str, int] = {}
+    keys_in_use: dict[str, set[str]] = {}
+    key_bindings = {
+        (config["keys_env"], config["worker_env"]) for config in KEYED_SCANS.values()
+    }
+    # Iterate over RUNNING tasks in the cluster
+    for page in ecs.get_paginator("list_tasks").paginate(
+        cluster=cluster,
+        family=family,
+        launchType="FARGATE",
+        desiredStatus="RUNNING",
+    ):
+        # Get task ARNs for this page of results
+        task_arns = page.get("taskArns", [])
+        if not task_arns:
+            # Skip to next page if no tasks found
+            continue
+        # Get task details
+        response = ecs.describe_tasks(cluster=cluster, tasks=task_arns)
+        if response.get("failures"):
+            raise RuntimeError("Unable to verify active PE Fargate workers")
+        # Parse task details
+        for task in response["tasks"]:
+            # Skip stopped tasks
+            if task.get("lastStatus") == "STOPPED":
+                continue
+            # Iterate over container overrides for this task
+            for override in task.get("overrides", {}).get("containerOverrides", []):
+                # Skip non-main containers
+                if override.get("name") != "main":
+                    continue
+                # Extract environment variables for this container
+                env = {
+                    item["name"]: item["value"]
+                    for item in override.get("environment", [])
+                }
+                scan_name = env.get("SERVICE_TYPE")
+                # If scan name found, increment count for this scan type
+                if scan_name:
+                    counts[scan_name] = counts.get(scan_name, 0) + 1
+                # Get keys in use
+                for pool, worker_env in key_bindings:
+                    key = env.get(worker_env, "").strip()
+                    if key:
+                        keys_in_use.setdefault(pool, set()).add(key)
+    # Return number of active Fargate workers for each scan type
+    return counts, keys_in_use
+
+
 def run(event: Dict[str, Any]) -> Dict[str, Any]:
     """Queue PE scan work and start workers. Used by Lambda and local tooling."""
+    # Parse input parameters from the event dictionary
     scans = event.get("scans")
     orgs = event.get("orgs")
     queue_only = bool(event.get("queueOnly", False))
@@ -678,41 +743,101 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
         event.get("messageDelaySeconds", 0 if is_local_mode(event) else 1)
     )
     local = is_local_mode(event)
-
     task_count = event.get("taskCount")
+    # Convert taskCount to an integer if provided
     if task_count is not None:
         task_count = int(task_count)
-
+    # Validate that scans parameter is provided
     if not scans:
         return {"statusCode": 400, "body": json.dumps({"error": "scans is required"})}
-
+    # Validate that orgs parameter is provided unless tasksOnly is true
     if not tasks_only and not orgs:
         return {
             "statusCode": 400,
             "body": json.dumps({"error": "orgs is required unless tasksOnly is true"}),
         }
-
+    # Resolve scans
     scan_list = resolve_scans(scans, task_count=task_count)
+    # Check for valid count input for each scan
+    if not queue_only:
+        for scan in scan_list:
+            if int(scan["count"]) < 1:
+                raise ValueError(f"Worker count for {scan['scan']} must be at least 1")
+    worker_status: dict[str, dict[str, int]] = {}
+    keys_in_use: dict[str, set[str]] | None = None
+    # Check if there are already active workers for scans and enforce limits
+    if not local and not queue_only:
+        # Get scans requested
+        scan_names = [scan["scan"] for scan in scan_list]
+        if len(scan_names) != len(set(scan_names)):
+            raise ValueError("Each scan type may appear only once per request")
+        # Ensure no unknown scan types are requested
+        for scan_name in scan_names:
+            if scan_name not in SCAN_CATALOG:
+                raise ValueError(f"Unknown scan: {scan_name}")
+        # Get the number of active workers for each scan type
+        active_counts, keys_in_use = get_active_worker_state()
+        # Iterate over each requested scan
+        blocked_error = None
+        for scan in scan_list:
+            # Assemble worker status for this scan
+            scan_name = scan["scan"]
+            requested = int(scan["count"])
+            cap = cast(int, SCAN_CATALOG[scan_name]["max_workers"])
+            active = active_counts.get(scan_name, 0)
+            available = max(0, cap - active)
+            worker_status[scan_name] = {
+                "requested": requested,
+                "already_active": active,
+                "max_workers": cap,
+                "started": 0,
+            }
+            # If no available worker slots, set a blocked error message
+            if available == 0 and blocked_error is None:
+                blocked_error = f"There are already {active} {scan_name} workers active (limit: {cap}). Wait for a worker to finish or manually stop some before retrying."
+            # Update start count based on available slots
+            scan["count"] = min(requested, available)
+        # If any scan blocked due to worker limits, return 409
+        if blocked_error is not None:
+            LOGGER.warning(
+                "Scan launch blocked by worker limits: %s. Worker status: %s",
+                blocked_error,
+                worker_status,
+            )
+            return {
+                "statusCode": 409,
+                "body": json.dumps(
+                    {"error": blocked_error, "worker_status": worker_status}
+                ),
+            }
+    # Resolve orgs
     org_list = resolve_orgs(orgs) if orgs else []
-
+    # Plan worker API keys
     worker_keys_by_scan: Dict[str, List[str]] | None = None
-    if not queue_only and not tasks_only:
-        worker_keys_by_scan = plan_worker_keys_for_scans(scan_list)
-
+    if not queue_only and (not tasks_only or keys_in_use is not None):
+        worker_keys_by_scan = plan_worker_keys_for_scans(
+            scan_list, keys_in_use=keys_in_use
+        )
+    # Queue messages for each scan and org combination
     queued = {}
     if not tasks_only:
         queued = queue_messages(scan_list, org_list, delay_seconds)
-
+    # Start workers for each scan type
     started = {}
     if not queue_only:
         started = start_workers(scan_list, local, worker_keys_by_scan)
-
+    # Build response body with summary of queued/started scans
     body = {
         "message": "PE scans requested successfully",
         "queued": queued,
         "started": started,
         "local": local,
     }
+    # Include worker status in the response if available
+    if worker_status:
+        for scan_name, status in worker_status.items():
+            status["started"] = started.get(scan_name, 0)
+        body["worker_status"] = worker_status
     return {"statusCode": 200, "body": json.dumps(body)}
 
 

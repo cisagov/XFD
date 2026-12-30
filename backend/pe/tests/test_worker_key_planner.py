@@ -3,7 +3,7 @@
 # Standard Python Libraries
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 # Third-Party Libraries
 from pe.worker_key_planner import (
@@ -13,6 +13,7 @@ from pe.worker_key_planner import (
     _validate_shodan,
     api_key_label,
     plan_worker_keys,
+    plan_worker_keys_for_scans,
     worker_key_env,
 )
 
@@ -226,6 +227,78 @@ class RegistryTests(unittest.TestCase):
         self.assertIn("shodan", KEYED_SCANS)
         self.assertIn("asmsync", KEYED_SCANS)
         self.assertIn("shodan_top_cves", KEYED_SCANS)
+
+
+class UnusedWorkerKeysTests(unittest.TestCase):
+    """Verify key exclusions and assignments across shared pools."""
+
+    @patch.dict(os.environ, {"PE_SHODAN_API_KEYS": "k1,k2,k3,k3,k4"})
+    def test_filters_occupied_and_duplicate_keys_before_validation(self):
+        """Validate each remaining key once, in configured order."""
+        validate = Mock(return_value=["k3", "k4"])
+        with patch.dict(KEYED_SCANS["shodan"], {"validate": validate}):
+            keys = plan_worker_keys("shodan", 2, excluded_keys={"k1", "k2"})
+
+        self.assertEqual(keys, ["k3", "k4"])
+        validate.assert_called_once_with(["k3", "k4"], max_valid=2)
+
+    @patch.dict(os.environ, {"FLARE_API_KEYS": "k1,k2"})
+    def test_all_occupied_keys_raise_before_validation(self):
+        """Reject the launch when every configured key is occupied."""
+        validate = Mock()
+        with patch.dict(KEYED_SCANS["flare_events"], {"validate": validate}):
+            with self.assertRaisesRegex(ValueError, "No unused API keys"):
+                plan_worker_keys("flare_events", 1, excluded_keys={"k1", "k2"})
+
+        validate.assert_not_called()
+
+    @patch.dict(
+        os.environ,
+        {"FLARE_API_KEYS": "k1,k2,k3", "PE_SHODAN_API_KEYS": "k1,k2"},
+    )
+    def test_allocates_once_per_shared_pool(self):
+        """Reserve each planned key within its pool for the rest of the request."""
+        scans = [
+            {"scan": "flare_events", "count": 1},
+            {"scan": "flare_creds", "count": 1},
+            {"scan": "shodan", "count": 1},
+            {"scan": "dnstwist", "count": 1},
+        ]
+        occupied = {"FLARE_API_KEYS": {"k1"}}
+
+        def validate(keys, max_valid=None):
+            return keys[:max_valid]
+
+        with (
+            patch.dict(KEYED_SCANS["flare_events"], {"validate": validate}),
+            patch.dict(KEYED_SCANS["flare_creds"], {"validate": validate}),
+            patch.dict(KEYED_SCANS["shodan"], {"validate": validate}),
+        ):
+            planned = plan_worker_keys_for_scans(scans, keys_in_use=occupied)
+
+        self.assertEqual(
+            planned,
+            {"flare_events": ["k2"], "flare_creds": ["k3"], "shodan": ["k1"]},
+        )
+        self.assertEqual(occupied, {"FLARE_API_KEYS": {"k1"}})
+
+    @patch.dict(os.environ, {"FLARE_API_KEYS": "k1,k2,k3,k4"})
+    def test_shared_pool_exhaustion_rejects_multi_scan_plan(self):
+        """Reject the plan when the first scan's allocation exhaust the API key pool."""
+        validate = Mock(return_value=["k1", "k2", "k3", "k4"])
+        second_validate = Mock()
+        scans = [
+            {"scan": "flare_events", "count": 4},
+            {"scan": "flare_creds", "count": 1},
+        ]
+        with (
+            patch.dict(KEYED_SCANS["flare_events"], {"validate": validate}),
+            patch.dict(KEYED_SCANS["flare_creds"], {"validate": second_validate}),
+        ):
+            with self.assertRaisesRegex(ValueError, "No unused API keys.*flare_creds"):
+                plan_worker_keys_for_scans(scans, keys_in_use={})
+        validate.assert_called_once_with(["k1", "k2", "k3", "k4"], max_valid=4)
+        second_validate.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -172,16 +172,27 @@ KEYED_SCANS: Dict[str, Dict] = {
 }
 
 
-def plan_worker_keys(scan_name: str, count: int) -> List[str]:
+def plan_worker_keys(
+    scan_name: str,
+    count: int,
+    *,
+    excluded_keys: set[str] | None = None,
+) -> List[str]:
     """Load, validate, and clamp keys for a keyed scan. One key per worker."""
     config = KEYED_SCANS[scan_name]
     keys_env = config["keys_env"]
     raw = _split_keys(os.environ.get(keys_env, ""))
+    # Ensure at least one raw key provided
     if not raw:
         raise ValueError(
             "{} is empty; provide comma-separated API keys".format(keys_env)
         )
-
+    # Exclude keys in use if provided
+    if excluded_keys is not None:
+        raw = list(dict.fromkeys(key for key in raw if key not in excluded_keys))
+        # Throw an error if no keys remain after exclusion
+        if not raw:
+            raise ValueError(f"No unused API keys available for {scan_name}")
     LOGGER.info("Validating %d %s API key(s)", len(raw), scan_name)
     valid = config["validate"](raw, max_valid=count)
     if not valid:
@@ -218,13 +229,29 @@ def plan_worker_keys(scan_name: str, count: int) -> List[str]:
 
 def plan_worker_keys_for_scans(
     scan_list: List[Dict[str, Any]],
+    *,
+    keys_in_use: dict[str, set[str]] | None = None,
 ) -> Dict[str, List[str]]:
     """Validate and plan worker API keys for every keyed scan in the list."""
     planned: Dict[str, List[str]] = {}
+    occupied_keys = {pool: keys.copy() for pool, keys in (keys_in_use or {}).items()}
+    # Iterate over each scan
     for scan in scan_list:
         scan_name = scan["scan"]
-        if scan_name in KEYED_SCANS:
-            planned[scan_name] = plan_worker_keys(scan_name, int(scan["count"]))
+        # Skip scans that are not keyed
+        if scan_name not in KEYED_SCANS:
+            continue
+        count = int(scan["count"])
+        # If all keys available, plan keys as usual
+        if keys_in_use is None:
+            planned[scan_name] = plan_worker_keys(scan_name, count)
+            continue
+        # Otherwise, plan keys excluding those already in use
+        pool = KEYED_SCANS[scan_name]["keys_env"]
+        occupied = occupied_keys.setdefault(pool, set())
+        keys = plan_worker_keys(scan_name, count, excluded_keys=occupied)
+        planned[scan_name] = keys
+        occupied.update(keys)
     return planned
 
 
