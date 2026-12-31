@@ -51,6 +51,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 # Local Libraries
+from pe.src.pe_logging import configure_lambda_logging
 from pe.worker_key_planner import (
     KEYED_SCANS,
     api_key_label,
@@ -718,6 +719,7 @@ def run(event: Dict[str, Any]) -> Dict[str, Any]:
 
 def handler(event, context):
     """AWS Lambda entrypoint."""
+    configure_lambda_logging()
     try:
         return run(event)
     except ValueError as exc:

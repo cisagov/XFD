@@ -37,6 +37,7 @@ from botocore.exceptions import ClientError
 import docopt
 import fitz
 import pandas as pd
+from pe_logging import JsonFormatter
 from schema import And, Schema, SchemaError, Use
 
 from ._version import __version__
@@ -71,10 +72,7 @@ def _configure_console_logging(log_level: str) -> None:
     level = getattr(logging, log_level.upper())
     root = logging.getLogger()
     root.setLevel(level)
-    formatter = logging.Formatter(
-        "%(asctime)s %(levelname)s %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    formatter = JsonFormatter()
     for handler in root.handlers:
         if isinstance(handler, logging.StreamHandler) and handler.stream is sys.stderr:
             handler.setLevel(level)

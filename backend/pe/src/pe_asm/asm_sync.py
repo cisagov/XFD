@@ -32,6 +32,7 @@ from pe_asm.remote_step.asm_sync_remote import run_asm_sync_remote
 from pe_asm.remote_step.asm_sync_remote_helpers.import_cyhy_from_s3 import (
     import_cyhy_from_s3,
 )
+from pe_logging import JsonFormatter
 import pe_reports
 from schema import And, Schema, SchemaError, Use
 
@@ -45,10 +46,7 @@ def _configure_console_logging(log_level: str) -> None:
     root = logging.getLogger()
     root.setLevel(level)
 
-    formatter = logging.Formatter(
-        "%(asctime)s %(levelname)s %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    formatter = JsonFormatter()
 
     for handler in root.handlers:
         if isinstance(handler, logging.StreamHandler) and handler.stream is sys.stderr:

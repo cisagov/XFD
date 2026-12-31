@@ -15,9 +15,12 @@ import time
 # Third-Party Libraries
 import boto3
 from botocore.exceptions import ClientError
+from pe_logging import JsonFormatter
 
 LOGGER = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+_LOG_HANDLER = logging.StreamHandler()
+_LOG_HANDLER.setFormatter(JsonFormatter())
+logging.basicConfig(level=logging.INFO, handlers=[_LOG_HANDLER])
 
 EMPTY_CONFIRM_SLEEP_SECONDS = 5
 POLL_WAIT_SECONDS = 5
