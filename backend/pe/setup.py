@@ -52,6 +52,7 @@ setup(
             "pe-source=pe_source.pe_scripts:main",
             "pe-reports=pe_reports.report_generator:main",
             "pe-mailer=pe_mailer.email_reports:main",
+            "pe-adhoc-mailer=ad_hoc_mailer.email_reports:main",
             "pe-asm-sync=pe_asm.asm_sync:main",
         ],
     },
