@@ -1,4 +1,4 @@
-"""Retrieve maximum critical and urgent WAS finding ages from Qualys."""
+"""Retrieve maximum WAS finding ages across all severity levels from Qualys."""
 
 # Standard Python Libraries
 from dataclasses import dataclass
@@ -21,6 +21,9 @@ from was_reports.qualys.qualys_client import QualysClient, QualysRequest
 
 FINDING_SEARCH_ENDPOINT = "search/was/finding"
 ACTIVE_FINDING_STATUSES = "ACTIVE, NEW, REOPENED"
+MINIMAL_SEVERITY = "1"
+MEDIUM_SEVERITY = "2"
+SERIOUS_SEVERITY = "3"
 CRITICAL_SEVERITY = "4"
 URGENT_SEVERITY = "5"
 
@@ -29,6 +32,9 @@ URGENT_SEVERITY = "5"
 class FindingAges:
     """Maximum age values displayed on the report card."""
 
+    minimal_days: int
+    medium_days: int
+    serious_days: int
     critical_days: int
     urgent_days: int
 
@@ -93,8 +99,35 @@ def retrieve_finding_ages(
     stakeholder_tag: str,
     current_time: Optional[datetime] = None,
 ) -> FindingAges:
-    """Retrieve maximum critical and urgent finding ages for a stakeholder."""
+    """Retrieve maximum finding ages for all severity levels (1-5)."""
     resolved_current_time = current_time or datetime.now(timezone.utc)
+    minimal_response = client.request(
+        QualysRequest(
+            endpoint=FINDING_SEARCH_ENDPOINT,
+            payload=build_oldest_finding_payload(
+                stakeholder_tag,
+                MINIMAL_SEVERITY,
+            ),
+        )
+    )
+    medium_response = client.request(
+        QualysRequest(
+            endpoint=FINDING_SEARCH_ENDPOINT,
+            payload=build_oldest_finding_payload(
+                stakeholder_tag,
+                MEDIUM_SEVERITY,
+            ),
+        )
+    )
+    serious_response = client.request(
+        QualysRequest(
+            endpoint=FINDING_SEARCH_ENDPOINT,
+            payload=build_oldest_finding_payload(
+                stakeholder_tag,
+                SERIOUS_SEVERITY,
+            ),
+        )
+    )
     critical_response = client.request(
         QualysRequest(
             endpoint=FINDING_SEARCH_ENDPOINT,
@@ -114,6 +147,18 @@ def retrieve_finding_ages(
         )
     )
     return FindingAges(
+        minimal_days=finding_age_days(
+            parse_first_detected(minimal_response),
+            resolved_current_time,
+        ),
+        medium_days=finding_age_days(
+            parse_first_detected(medium_response),
+            resolved_current_time,
+        ),
+        serious_days=finding_age_days(
+            parse_first_detected(serious_response),
+            resolved_current_time,
+        ),
         critical_days=finding_age_days(
             parse_first_detected(critical_response),
             resolved_current_time,
