@@ -25,6 +25,7 @@ interface LooseVulnerabilityRow {
   // is_kev_ransomware_display: string; // Display version for UI/export
   domain: string | undefined;
   domainId: string | undefined;
+  port: number | string | undefined;
   product: string;
   created_at: string;
   state: string;
