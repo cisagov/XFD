@@ -138,8 +138,8 @@ jobs:
             --capture=tee-sys \
             --html=test-reports/report.html \
             --self-contained-html \
-            --json-report \
-            --json-report-file=test-reports/report.json
+            --ctrf-report=ctrf-report.json \
+            --ctrf-report=test-reports/report.json
         continue-on-error: true
 
       - name: Upload Pytest HTML Report
@@ -151,7 +151,7 @@ jobs:
       - name: Upload Pytest JSON Report
         uses: actions/upload-artifact@v4
         with:
-          name: pytest-json-report
+          name: pytest-ctrf-report>=0.1.4
           path: integration/test-reports/report.json
 
       - name: Fail job if tests failed
@@ -266,8 +266,8 @@ jobs:
           --capture=tee-sys \
           --html=test-reports/report.html \
           --self-contained-html \
-          --json-report \
-          --json-report-file=test-reports/report.json
+          --ctrf-report=ctrf-report.json \
+          --ctrf-report=test-reports/report.json
         continue-on-error: true
 
       - name: Upload Pytest HTML Report
@@ -279,7 +279,7 @@ jobs:
       - name: Upload Pytest JSON Report
         uses: actions/upload-artifact@v4
         with:
-          name: pytest-json-report
+          name: pytest-ctrf-report>=0.1.4
           path: integration/test-reports/report.json
 
       - name: Fail job if tests failed
